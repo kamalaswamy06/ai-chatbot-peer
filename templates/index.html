@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Peer · your study assistant</title>
+  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="shell">
+
+<aside class="rail">
+  <div class="brand">
+    <span class="brand-name">Peer</span>
+    <span class="brand-sub">your study assistant</span>
+  </div>
+  <p class="today" id="today-date"></p>
+
+  <nav class="tabs" aria-label="Sections">
+    <button data-tab="chat" data-role="student"><span class="n"></span>Talk it through</button>
+    <button data-tab="planner" data-role="student"><span class="n"></span>Plan</button>
+    <button data-tab="focus" data-role="student"><span class="n"></span>Focus</button>
+    <button data-tab="progress" data-role="student"><span class="n"></span>How it's going</button>
+    <button data-tab="class" data-role="teacher"><span class="n"></span>Your class</button>
+    <button data-tab="homework" data-role="teacher"><span class="n"></span>Homework</button>
+    <button data-tab="discuss"><span class="n"></span>Study group</button>
+    <button data-tab="resources" data-role="student"><span class="n"></span>Reading list</button>
+    <button data-tab="profile"><span class="n"></span>About you</button>
+  </nav>
+
+  <div class="rail-foot">
+    <label class="class-switch" data-role="teacher">Viewing class
+      <select id="class-switch" aria-label="Switch class"></select></label>
+    <p class="who-am-i"><span id="me-name"></span><span id="me-class" class="muted"></span>
+      <button class="link" id="logout-btn">Sign out</button></p>
+    <p id="status" class="status"></p>
+  </div>
+</aside>
+
+<main>
+  <!-- CHAT: academic queries, guidance, motivation, 24/7 support -->
+  <section id="tab-chat" class="tab">
+    <header class="page-head">
+      <h1 id="greeting">Hello.</h1>
+      <p>Stuck on something? Ask the way you'd ask a friend who's good at this subject.</p>
+    </header>
+    <div class="chat-layout">
+      <div class="chat-main">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <form id="chat-form" class="composer">
+          <textarea id="chat-input" rows="2" placeholder="Type a question, paste a problem, or tell me what's due…" required></textarea>
+          <button type="submit" class="primary" id="send-btn">Send</button>
+        </form>
+        <div class="chips">
+          <span class="chips-label">Or try:</span>
+          <button class="chip" data-prompt="Explain my weakest subject's key topic in simple steps, then quiz me with 3 questions.">quiz me on my weakest subject</button>
+          <button class="chip" data-prompt="Help me break my next deadline into small steps with time estimates.">break my next deadline into steps</button>
+          <button class="chip" data-prompt="I'm finding it hard to stay motivated. Can you help?">I can't get started today</button>
+        </div>
+      </div>
+      <aside class="side">
+        <div class="note" id="motivation-card"></div>
+        <div class="margin-notes">
+          <h3>On your plate</h3>
+          <ul id="nudge-list" class="nudges"></ul>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- PLANNER: reminders, time management, study plan -->
+  <section id="tab-planner" class="tab">
+    <header class="page-head">
+      <h1>Plan</h1>
+      <p>Write down what's due. I'll remind you the day before and an hour before.</p>
+    </header>
+    <div class="grid2">
+      <div class="panel">
+        <h2>Add something</h2>
+        <form id="task-form" class="form">
+          <label>What is it?<input name="title" required placeholder="Physics lab report"></label>
+          <div class="row">
+            <label>Kind<select name="kind"><option value="assignment">Assignment</option><option value="exam">Exam</option><option value="study">Study session</option></select></label>
+            <label>Subject<select name="subject" data-subjects="optional"></select></label>
+          </div>
+          <label>When<input name="due_at" type="datetime-local" required></label>
+          <label class="check"><input type="checkbox" name="share" value="1">
+            <span>Share with my class <span class="muted">(e.g. a group revision session; everyone will see it)</span></span></label>
+          <button class="primary">Add to the list</button>
+        </form>
+        <p class="hint">Want reminders on your phone or desktop, even with this tab closed?
+          <button class="link" id="notify-btn">Turn on notifications</button>
+          <span class="sep">or</span>
+          <button class="link" id="push-test-btn">send yourself a test</button></p>
+      </div>
+      <div class="panel">
+        <h2>Coming up</h2>
+        <p class="hint legend" style="margin-top:-.4rem">Homework from your teacher and things classmates have shared show up here automatically.</p>
+        <ul id="task-list" class="tasks"></ul>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>A plan for the next few days</h2>
+        <form id="plan-form" class="inline">
+          <input name="focus" placeholder="Focus on… (optional)">
+          <select name="days" aria-label="Days"><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option></select>
+          <button class="primary">Make a plan</button>
+        </form>
+      </div>
+      <div id="plan-output" class="md muted">I'll work around your deadlines, your weaker subjects and how much time you said you have each day.</div>
+    </div>
+  </section>
+
+  <!-- FOCUS: concentration, distractions, digital habits -->
+  <section id="tab-focus" class="tab">
+    <header class="page-head">
+      <h1>Focus</h1>
+      <p>One task, one timer, phone in the other room.</p>
+    </header>
+    <div class="grid2">
+      <div class="panel timer-panel">
+        <div class="timer" id="timer">25:00</div>
+        <div id="timer-phase" class="muted">Ready when you are</div>
+        <div class="row center">
+          <select id="timer-length" aria-label="Length"><option value="15">15 minutes</option><option value="25" selected>25 minutes</option><option value="50">50 minutes</option></select>
+          <select id="timer-subject" data-subjects="optional" aria-label="Subject"></select>
+        </div>
+        <div class="row center">
+          <button class="primary" id="timer-start">Start</button>
+          <button id="timer-stop">Stop and save</button>
+        </div>
+        <button id="distraction-btn" class="link" title="Note it down instead of acting on it">Got distracted? Tap here instead of picking up your phone (<span id="distraction-count">0</span>)</button>
+      </div>
+      <div class="panel">
+        <h2>Screen time</h2>
+        <form id="screen-form" class="form inline-form">
+          <label>Roughly how many minutes did you spend on your phone or games yesterday, not counting study?<input name="minutes" type="number" min="0" max="1440" required placeholder="120"></label>
+          <button class="primary">Save</button>
+        </form>
+        <p id="screen-summary" class="muted"></p>
+        <h3>Worth trying</h3>
+        <p id="habit-tip" class="tip"></p>
+        <h3>This week</h3>
+        <div id="focus-stats" class="stats"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROGRESS: tracking, monitoring, risk, interventions -->
+  <section id="tab-progress" class="tab">
+    <header class="page-head">
+      <h1>How it's going</h1>
+      <p>An honest look at the last week. Nothing here is a grade.</p>
+    </header>
+    <div class="stats-row" id="kpis"></div>
+    <div class="grid2">
+      <div class="panel">
+        <h2>Anything to worry about?</h2>
+        <div id="risk"></div>
+        <h3>What I'd do next</h3>
+        <ul id="interventions" class="interventions"></ul>
+      </div>
+      <div class="panel">
+        <h2>Your week, broken down</h2>
+        <div id="engagement"></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="panel viz-root">
+        <h2>Minutes studied each day</h2>
+        <div id="study-chart" class="chart"></div>
+      </div>
+      <div class="panel viz-root">
+        <h2>Average mark by subject</h2>
+        <div id="subject-chart" class="chart"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Marks</h2>
+        <form id="assess-form" class="inline">
+          <select name="subject" data-subjects="required" aria-label="Subject" required></select>
+          <input name="title" placeholder="Test or quiz">
+          <input name="score" type="number" step="0.5" min="0" placeholder="Got" required>
+          <input name="max_score" type="number" step="0.5" min="1" value="100" title="Out of" aria-label="Out of">
+          <button class="primary">Add</button>
+        </form>
+      </div>
+      <table class="table"><thead><tr><th>Date</th><th>Subject</th><th>Test</th><th class="num">Mark</th><th></th></tr></thead>
+        <tbody id="assess-table"></tbody></table>
+    </div>
+  </section>
+
+  <!-- TEACHER: class roster with early-warning signals -->
+  <section id="tab-class" class="tab">
+    <header class="page-head">
+      <h1 id="class-title">Your class</h1>
+      <p id="class-teachers">Who's keeping up and who might need a word. You see activity and risk signals here, never students' private chats.</p>
+    </header>
+    <div class="panel join-panel">
+      <div>
+        <h2>Invite students</h2>
+        <p class="muted" style="margin:0">Give them this code, or send the link. They pick "Join a class" and type it in.</p>
+      </div>
+      <div class="join-code">
+        <span id="class-code" class="code">······</span>
+        <button id="copy-link-btn">Copy join link</button>
+        <button class="link" id="new-code-btn" title="The old code stops working">New code</button>
+      </div>
+      <p class="teacher-code-line">Another teacher takes a subject in this class? Give them the teacher code
+        <b id="teacher-code" class="code-inline"></b>. They choose "Join a colleague's class". Never give this one to students.</p>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Subjects in this class</h2>
+        <form id="subject-form" class="inline">
+          <input name="names" placeholder="Add a subject you teach here (or several, with commas)" aria-label="New subject" required>
+          <button class="primary">Add</button>
+        </form>
+      </div>
+      <ul id="subject-list-edit" class="subject-chips"></ul>
+      <p class="hint" style="margin-top:.6rem">Each subject belongs to the teacher who teaches it. You post homework for yours; students pick from all of them when they log marks, study time and tasks.</p>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Students</h2><span id="roster-count" class="muted"></span></div>
+      <table class="table roster">
+        <thead><tr><th>Student</th><th>Risk</th><th class="num">Engagement</th><th class="num">Study (7 days)</th><th class="num">Your subjects</th><th class="num">All subjects</th><th class="num">Overdue</th><th>Last seen</th></tr></thead>
+        <tbody id="roster"></tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <h2>All your classes</h2>
+      <ul id="my-classes" class="class-list"></ul>
+      <div class="grid2 class-forms">
+        <form id="new-class-form" class="form">
+          <h3>Start another class</h3>
+          <label>Class name<input name="name" required placeholder="CS Year 2, Section A"></label>
+          <label>Subjects you teach there<input name="subjects" placeholder="Mathematics"></label>
+          <button>Create class</button>
+        </form>
+        <form id="join-class-form" class="form">
+          <h3>Join a colleague's class</h3>
+          <label>Their teacher code<input name="teacher_code" required maxlength="8" class="code-input" placeholder="8 characters"></label>
+          <p class="hint" style="margin:0">Then add the subjects you teach there on its Your class page.</p>
+          <button>Join class</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- TEACHER: post homework, see who has finished -->
+  <section id="tab-homework" class="tab">
+    <header class="page-head">
+      <h1>Homework</h1>
+      <p>Anything you post here goes straight onto every student's Plan page, and their phone if they've turned notifications on.</p>
+    </header>
+    <div class="grid2">
+      <div class="panel">
+        <h2>Post something</h2>
+        <form id="homework-form" class="form">
+          <label>Title<input name="title" required placeholder="Calculus problem set 5"></label>
+          <div class="row">
+            <label>Kind<select name="kind"><option value="assignment">Assignment</option><option value="exam">Exam or test</option><option value="event">Class event</option></select></label>
+            <label>Subject<select name="subject" data-subjects="mine"></select></label>
+          </div>
+          <label>Due<input name="due_at" type="datetime-local" required></label>
+          <label>Details, if any<textarea name="details" rows="3" placeholder="Questions 1-12 from chapter 5. Show your working."></textarea></label>
+          <button class="primary">Post to the class</button>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>Posted</h2>
+        <ul id="homework-list" class="tasks homework"></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- DISCUSS: peer discussions and collaborative learning -->
+  <section id="tab-discuss" class="tab">
+    <header class="page-head">
+      <h1>Study group</h1>
+      <p>Explaining something to someone else is the fastest way to find out whether you understand it.</p>
+    </header>
+    <div class="grid-discuss">
+      <div class="panel">
+        <form id="disc-form" class="form">
+          <input name="topic" placeholder="Ask the group something" required>
+          <select name="subject" data-subjects="optional" aria-label="Subject"></select>
+          <button class="primary">Post question</button>
+        </form>
+        <ul id="disc-list" class="disc-list"></ul>
+      </div>
+      <div class="panel" id="thread">
+        <p class="muted">Pick a thread on the left. If it goes quiet, ask Peer to chime in.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESOURCES -->
+  <section id="tab-resources" class="tab">
+    <header class="page-head">
+      <h1>Reading list</h1>
+      <p>Free material for the subjects that need the most work, in the format you said you prefer.</p>
+    </header>
+    <form id="res-form" class="inline search">
+      <input name="subject" list="subject-list" placeholder="Look up any subject or topic">
+      <button class="primary">Search</button>
+    </form>
+    <div id="resources" class="resources"></div>
+  </section>
+
+  <!-- PROFILE -->
+  <section id="tab-profile" class="tab">
+    <header class="page-head">
+      <h1>About you</h1>
+      <p>The more I know, the less generic my help gets.</p>
+    </header>
+    <div class="panel narrow">
+      <form id="profile-form" class="form">
+        <label>What should I call you?<input name="name" required></label>
+        <label data-role="student">Course or class<input name="course" placeholder="B.Sc. Computer Science, first year"></label>
+        <p data-role="student" class="subjects-note">Your subjects <span class="muted">(set by your teacher)</span><br><span id="my-subjects"></span></p>
+        <label data-role="student">What are you aiming for?<textarea name="goals" rows="2" placeholder="Pass everything above 70% without cramming"></textarea></label>
+        <label data-role="student">You learn best by
+          <select name="learning_style">
+            <option value="visual">watching videos and diagrams</option>
+            <option value="reading">reading</option>
+            <option value="practice">doing practice problems</option>
+            <option value="mixed">a bit of everything</option>
+          </select></label>
+        <div class="row" data-role="student">
+          <label>Minutes of study a day you're aiming for<input name="daily_study_target" type="number" min="10" max="900"></label>
+          <label>Leisure screen time you're happy with (min)<input name="screen_time_limit" type="number" min="0" max="1440"></label>
+        </div>
+        <button class="primary">Save</button>
+      </form>
+      <div class="danger-zone">
+        <h3>Change password</h3>
+        <form id="password-form" class="form">
+          <div class="row">
+            <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+            <label>New password<input name="new" type="password" autocomplete="new-password" minlength="8" required></label>
+          </div>
+          <button>Change password</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<datalist id="subject-list"></datalist>
+<div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

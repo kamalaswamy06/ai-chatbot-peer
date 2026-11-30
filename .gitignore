@@ -1,0 +1,5 @@
+.env
+firebase-service-account.json
+*service-account*.json
+peerbot.db
+__pycache__/
