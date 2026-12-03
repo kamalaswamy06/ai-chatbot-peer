@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Peer Focus</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" alt="" width="28" height="28">
+    <div>
+      <h1>Peer Focus</h1>
+      <p class="muted" id="status">Not linked yet</p>
+    </div>
+  </header>
+
+  <section id="unlinked" hidden>
+    <p>Counts your time on social media, video and game sites and sends it to Peer, so it can nudge you back to your work.</p>
+    <form id="link-form">
+      <label>Peer address<input name="server" required placeholder="http://127.0.0.1:5000"></label>
+      <label>Link code from Peer's Focus page<input name="code" required placeholder="ABCD-EFGH" autocomplete="off" maxlength="9"></label>
+      <button class="primary">Link this browser</button>
+    </form>
+  </section>
+
+  <section id="linked" hidden>
+    <div class="today">
+      <div class="big" id="today-total">0 min</div>
+      <div class="muted">on these sites today</div>
+    </div>
+    <ul id="today-sites" class="sites"></ul>
+    <label class="switch"><input type="checkbox" id="paused"> Pause counting</label>
+    <div class="row">
+      <button class="primary" id="open-peer">Open Peer</button>
+      <button id="unlink">Unlink</button>
+    </div>
+  </section>
+
+  <p class="error" id="problem" hidden></p>
+
+  <details>
+    <summary>What does it see?</summary>
+    <p>Only time on the sites below, while one is the tab in front of you and you're at the computer
+      (or it's playing sound). The browser doesn't let it see any other site, and it never reads pages, messages or videos.
+      Your teacher doesn't see which sites; only you do.</p>
+    <p class="muted" id="site-list"></p>
+  </details>
+  <script src="popup.js"></script>
+</body>
+</html>

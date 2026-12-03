@@ -24,35 +24,112 @@ Restart the app after editing it.
 
 ## Accounts and classes
 
-- **Teacher:** on the sign-in page choose *I'm a teacher*, name the class, and you get a six-letter
-  **class code**. The *Your class* page shows the code and a join link to send to students.
+**Teacher menu:** Class, Tasks / Homework, Study group, About you. *Class* has three sub-tabs:
+Create Class, Your Classes (your classes and the students in the one you're viewing), and Invite
+Students. *Tasks / Homework* has four: **Subjects handled** (opens first) lists every paper the teacher
+teaches, class by class, with how many tasks they've posted in each and which papers colleagues teach
+there; papers still free can be added with one click and their own removed, and **Create task** next to a
+paper opens *Create Task* with that paper chosen. Then **Create Task**, whose *Paper* list has only the
+papers the teacher handles, in all their classes, grouped by class (every task needs one; the task goes to
+that paper's class, and Peer then shows that class), **Track Submissions**, **Review and Assign Marks**,
+and **Consolidated Mark Sheet**. Links can open a sub-tab directly, e.g. `/#tasks/consolidated`.
+
+- **Teacher:** on the sign-in page choose *I'm a teacher* and create an account (name, email,
+  password). Peer then opens *Class → Create Class*: pick the class (**I-VI Semester BCA** or
+  **I-IV Semester BCA (AI & ML)**, odd semesters listed first), tick the papers you teach there, and
+  you get a six-letter **class code**. *Class → Invite Students* shows the code and a join link to send to students.
 - **Student:** choose *Join a class* and enter the code, your name, your email or student ID, and a password.
+- **Adding a whole class from Excel:** *Class → Invite Students → Add students from an Excel sheet*.
+  Upload an `.xlsx` (or `.csv`) with one student per row: name and email or student ID / USN, plus an
+  optional password column (*Download template* shows the layout; a sheet without a header row is read
+  as name, ID, password). Peer first shows a preview: who will be added, who is already in the class,
+  and rows with problems (missing name, an ID used twice, an ID that belongs to another account), with
+  their row numbers in the sheet. Rows with problems are skipped. After confirming, the teacher sees the
+  temporary passwords once and can download them as a CSV to hand out. Every imported student must
+  choose their own password the first time they sign in. Old `.xls` files need saving as `.xlsx` first.
+- **Sign-in slips:** *Class → Invite Students → Download sign-in slips* gives a new temporary password
+  to every student added from a sheet who hasn't signed in and chosen their own password yet, as a CSV
+  to print or share line by line. Earlier temporary passwords for those students stop working; students
+  who have signed in are never touched.
 - Each student's chats, marks, study time and progress are private to them. The teacher sees a
   roster of risk levels, engagement, study minutes, average marks and last-seen dates, but never chats.
-- **Several teachers, several classes:** a class (for example "CS Year 1, Section A") can have several
-  teachers, and a teacher can teach in several classes. Each class has two codes: a six-letter
-  **class code** for students, and an eight-letter **teacher code** that colleagues use to join
-  (*I'm a teacher → Join a colleague's class*, or *All your classes → Join a colleague's class*).
-  Teachers switch between their classes from the sidebar.
-- **Subjects:** each teacher adds the subjects they teach in each class, at sign-up or on the
-  *Your class* page. A subject belongs to one teacher per class ("Physics · Mr Rao"). Teachers post
+- **Several classes:** a teacher can create each semester class once (*Class → Create Class*: pick the
+  semester, then tick your papers; classes they already have are greyed out) and switch between them from the sidebar. A class can also have several teachers, each with their own papers
+  (as in the demo). Teachers can no longer join a colleague's class with a code.
+- **Subjects:** each teacher picks the papers they teach in each class, at sign-up, in Create Class, or
+  on *Tasks / Homework → Subjects handled*. A paper belongs to one teacher per class ("Computer Architecture · Mr Rao"). Teachers post
   homework only for their own subjects, and can remove only their own subjects and homework, plus
   anything students shared. Every subject field in the app is a dropdown of the class's subjects,
   and the server rejects anything else. Removing a subject doesn't change records already saved under it.
+- **Assignments:** posted under *Tasks / Homework → Create Task*. Students submit it from *Plan*
+  straight away, with a written answer and/or a file (PDF, Word, PowerPoint, Excel, images, text or
+  code files, ZIP; up to 10 MB). They can submit it again until it's marked, and late submissions are
+  labelled as late.
+- **Review and Assign Marks** lists the *tasks created* by the teacher (assignments, projects and
+  tests; class events have no marks), each with its **marks allotment** right in the list: a task
+  without a sheet shows **Marks out of** (starting at 10 for an assignment, 20 for a project, 25 for a
+  test) and **Create sheet**; a task with one shows its Marks out of (which can still be changed, though
+  not below a mark already given) and **Review and assign marks**, which opens the sheet on the right:
+  each student's submission, marks and remarks. A test gets an internal assessment sheet (an older test
+  posted without a paper has its paper picked next to Marks out of). Until a sheet exists, students see the
+  task without "out of" marks. *Track Submissions* has the same button for each task.
+- **Consolidated Mark Sheet** (its own sub-tab under *Tasks / Homework*): one row per student and one
+  column per mark sheet of the teacher's tasks in the class, with each student's total, the total marks
+  available and the percentage, for one paper at a time. Its paper list has only the papers the teacher
+  handles in that class (the server refuses a colleague's paper).
+  A blank (not marked yet, or absent) counts as 0 in the total.
+- **Excel downloads:** *Download Excel* on the consolidated sheet gives a workbook with the class,
+  each student's register number or email, every column's marks out of, marks, total, out of and %.
+  Each task's sheet has its own *Download Excel* (submissions, marks and remarks).
+- **Project work:** posted under *Tasks / Homework → Create Task* as *Project work*. It works
+  exactly like an assignment: students submit a report or note plus files (for example a ZIP of
+  source code), and the teacher downloads, marks and adds remarks under *Review and Assign Marks*.
+- **Marks:** a blank box means absent or not yet marked. Teachers make sheets only for tasks they
+  posted, and only edit their own; colleagues can view them. Students see only their own marks and
+  can't change them. **All marks come from teachers**: students no longer enter marks themselves, so
+  progress and risk are based on official marks. (Internal assessment and seminar sheets not tied to a
+  task are no longer offered; post the test as a task instead.)
 - **Roster:** every teacher of a class sees all its students' signals, with each student's average
   both in that teacher's own subjects and across all subjects.
-- **Homework:** what the teacher posts on the *Homework* page appears on every student's *Plan* page
+- **Homework:** what the teacher posts under *Tasks / Homework → Create* appears on every student's *Plan* page
   with a push notification. Each student ticks off their own copy, and everyone sees "x of y done".
 - **Sharing:** students can tick *Share with my class* when adding something (for example a group
   revision session). It then appears on everyone's Plan page, credited to them.
 - Passwords are stored as salted hashes. Sign-in cookies are signed with `PEERBOT_SECRET_KEY`,
   which the app generates in `.env` on first run.
 
-**Try it with sample data:** `python app.py --demo` creates two demo classes (Section A and B) shared
-by two teachers, `teacher@demo` (Ms Priya Nair: Mathematics, Programming) and `physics@demo`
-(Mr Arun Rao: Physics, English), plus nine students with different study patterns (`aisha@demo`,
-`rahul@demo`, `meera@demo`, `arjun@demo`, `sara@demo`, `kabir@demo` in A; `nikhil@demo`, `fatima@demo`,
-`dev@demo` in B). Every password is `demo1234`. Remove it all with `python app.py --remove-demo`.
+**Classes and papers:** the app follows the Bengaluru City University SEP syllabus. A class is a
+semester of **BCA** (I-VI, from the university's "Syllabus for BCA [General], 2026-27 onwards") or of
+**BCA (AI & ML)** (I-IV, papers as set by the department). Its subjects are that semester's theory
+papers only: no labs, languages, project or internship. All of them are in [syllabus.py](syllabus.py):
+
+| Class | Papers |
+|---|---|
+| I Semester BCA | Discrete Structure (24BCA11), Problem Solving Technique (24BCA12), Computer Architecture (24BCA13) |
+| II Semester BCA | Data Structures (24BCA21), Object Oriented Programming Using Java (24BCA22), Operating System (24BCA23) |
+| III Semester BCA | Database Management System (24BCA31), Python Programming (24BCA32), Computer Networks (24BCA33), Cyber Security (24BCA34) |
+| IV Semester BCA | Artificial Intelligence (24BCA41), Design and Analysis of Algorithms (24BCA42), Internet Technologies (24BCA43), Ethical Hacking (24BCA44), Probability and Statistics (24BCASE1) |
+| V Semester BCA | Web Programming (24BCA51), Data Analytics (24BCA52), Software Engineering (24BCA53), Cryptography and Network Security (24BCA54), Quantitative Techniques (24BCASE2) |
+| VI Semester BCA | Machine Learning (24BCA61), Cloud Computing (24BCA62), Data Mining (24BCA63), Theory of Computation (24BCA64) |
+| I Semester BCA (AI & ML) | same papers as I Semester BCA |
+| II Semester BCA (AI & ML) | same papers as II Semester BCA |
+| III Semester BCA (AI & ML) | Database Management System, Python Programming, Design and Analysis of Algorithms, Feature Engineering |
+| IV Semester BCA (AI & ML) | Artificial Intelligence, Data Analytics, Internet of Things, Data Visualization, Probability and Statistics |
+
+The BCA (AI & ML) papers have no course codes yet; add them in `_AIML` in `syllabus.py`.
+Teachers tick papers from this list; nothing else can be typed in, and the server rejects any paper
+that isn't in that class's list. Under *Tasks / Homework → Subjects handled*, a co-teacher adds the papers
+still free with one click. Classes made before a change keep their old names and subjects.
+The class dropdowns on the sign-up page and in Create Class are built from `syllabus.py`, so a class
+added there appears everywhere.
+
+**Try it with sample data:** `python app.py --demo` creates *I Semester BCA, Section A (demo)* and *Section B (demo)*,
+shared by two teachers: `teacher@demo` (Ms Priya Nair: Discrete Structure, Problem Solving Technique)
+and `arun@demo` (Mr Arun Rao: Computer Architecture). It also adds nine students with different
+study patterns (`aisha@demo`, `rahul@demo`, `meera@demo`, `arjun@demo`, `sara@demo`, `kabir@demo` in A;
+`nikhil@demo`, `fatima@demo`, `dev@demo` in B), with two weeks of study and screen time and one
+discussion. It has **no homework, projects, mark sheets or marks**: create those yourself as a teacher.
+Every password is `demo1234`. Remove it all with `python app.py --remove-demo`.
 
 **Letting the class use it:** by default the app is only reachable on this computer. To open it to
 devices on the same Wi-Fi, set `PEERBOT_HOST=0.0.0.0` in `.env` and give students
@@ -61,6 +138,105 @@ devices on the same Wi-Fi, set `PEERBOT_HOST=0.0.0.0` in `.env` and give student
 
 If the app ever finds tables from the old single-student version, it renames them to `v1_*` instead
 of deleting them.
+
+## Screen time: time away from Peer (nothing to install)
+
+While Peer is open in the browser, the page itself notices whenever a student switches to another
+tab, website or app, and for how long. Browsers don't let a website see *which* other site someone is
+on, so Peer speaks of "other sites or apps"; it needs no extension or permission beyond notifications.
+
+- **The moment they leave, a heads-up:** "You have a task to do. 'Python lab record' (Python
+  Programming) is due tomorrow. Don't get distracted; come back and finish it." During a focus session:
+  "Stay with your focus session. You have a task to do, so don't get distracted. 14 minutes left on your
+  focus timer." Peer prepares the message ahead of time (refreshed every 5 minutes and on return), so it
+  appears straight away; it waits about a second first, so moving into another Peer tab doesn't count.
+- **While away, encouraging reminders that say how long:** "You've been on other sites or apps for
+  10 minutes. 'Python lab record' (Python Programming) is due tomorrow. Come back to Peer when you're
+  ready." Each one ends with a line of motivation ("Every time you come back, your focus gets a little
+  stronger."). Outside a focus session they come at 2, 5, 10, 15, 20, 30 and 45 minutes, then every
+  15-30 minutes (up to 3 hours). During a focus session the first comes after 20 seconds ("...in the
+  middle of your focus session. Come back and finish the last 14 minutes; you've got this."), then at
+  1, 2, 3, 5, 7, 10, 15, 20, 25 and 30 minutes, and each time away counts as a distraction. The browser
+  tab's title also says "14:32 left · come back to Peer" (or "Come back when you're ready"), which works
+  even without notifications. Peer writes them from the student's
+  pending work (overdue or upcoming assignments, tests, study minutes still to do); late at night it
+  suggests sleep. A new reminder replaces the last one instead of piling up; clicking it opens Peer.
+- **Coming back:** a note from Peer (top right) with a line of motivation and the one thing to do next:
+  "Back to your focus session. *Focus isn't never drifting. It's coming back, like you're doing now.* You
+  were on other sites or apps for 4 minutes. 9 minutes left on your timer. You can finish this." Outside
+  a focus session it points to the most pressing work ("'ER diagram' was due yesterday. Twenty minutes on
+  it now gets it moving."). From the third time away in a day it suggests a session with the phone in
+  another room. After 30 minutes or more it's the full welcome-back note instead.
+- **"Got distracted? Tap here":** each tap gets a note that changes as the taps add up ("Noted. Back to
+  it" → "Twice now, and that's okay: try putting your phone face down..." → "Still here, still going"
+  → "Keep coming back: ...try a 15-minute session"), with a line of motivation and the minutes left.
+- Peer's notes and the Chat sidebar's reminders use a slightly larger font, so they're easy to read at a glance.
+- **What isn't counted as time away:** glances under 15 seconds (they still get the heads-up), more than 3 hours (a closed laptop), choosing a
+  file to submit, and moving between two Peer tabs.
+- **Focus → Screen time** shows today's time away (how many times, the longest, how many during focus
+  sessions, and each time with its length), the last 7 days against a healthy limit (180 minutes a day), and
+  today's reminders. Students aren't asked to log phone time by hand. A day's figure is the larger of
+  time away and (if used) the extension's count, since they overlap.
+- **Reminders need notifications allowed** (the Focus page has a *Turn them on* link). Without them
+  the student still gets the welcome-back message and the history.
+- **Privacy:** only the student sees this. Teachers see screen time only through the existing risk
+  signal ("High leisure screen time": days over the limit).
+- The focus timer now follows the real clock, so it stays right while the student is on another tab
+  (browsers slow down timers in background tabs).
+
+## Encouragement: a note on every visit, praise and kind words on submissions
+
+Students get a short note from Peer (a card at the top right; it closes by itself, stays while the
+mouse is over it, and has a close button). Peer writes it from templates and the student's own
+situation, so it's instant and works offline (`encourage.py`).
+
+- **Each time they open Peer** (not on a quick reload within 3 minutes), and **when they come back after
+  30 minutes or more away**: a greeting by name for the time of day ("Good morning, Asha", "Welcome back,
+  Asha"), one motivational line (a different one each visit, never the one already pinned on the Chat
+  page), and a word on what matters today: a kind word about work submitted during the last day and a
+  half, then whatever's overdue ("It isn't too late: submit what you have..."), due soon, the study
+  streak, or "nothing due right now". Late at night it suggests rest. Teachers don't get it.
+- **Submitted on time: praise.** "Submitted with 2 days to spare. That's exactly how exam weeks stay
+  calm. You're the first in your class to submit it." It mentions on-time runs ("That's 3 on time in a
+  row"). Submitting again before the deadline: "Updated. Your new version is in before the deadline."
+- **Submitted late: kind words, never a telling-off.** "Submitted, and that's what counts. You came back
+  to it and finished it, a day after the deadline. That takes real effort, and your teacher can see it
+  now." A few minutes late: "Just 20 minutes past the deadline, and your work is in. A few minutes doesn't
+  take away the effort you put into it." Then either the next overdue piece ("One down. 'ER diagram' is
+  next; twenty minutes on it today would get it moving.") or a gentle tip for next time.
+- **Ticking off a task:** "Done with 2 days to spare. One less thing to carry around." or, when it's late,
+  "Finished late is still finished, and it's one less thing on your mind."
+- **On your plate** (Chat sidebar) also mentions the day's submissions: "Normalisation sheet went in on
+  time. Well done." / "ER diagram is submitted. Finishing it is what counts."
+
+## New tasks: told in Peer, with study material and help writing
+
+- **Notifications when a teacher sets something:** students with notifications on get a push straight
+  away ("New assignment from Ms Rao: Sets and relations problem set (Discrete Structure), due Saturday
+  05 Dec, 17:00. Open Peer for study material and help getting started. You've got this."). Inside
+  Peer, every student is also told once (on any device) the next time they open it, or within a minute
+  if it's already open: a note "New assignment from Ms Rao" saying when it's due, an encouraging word on
+  how to start, **study material to start from** (4 links), **Help me write it** (*Help me prepare* for
+  a test) and *Open Plan*. If Peer is in a background tab and push isn't on, a system notification
+  says the same. Open tasks set in the last 14 days count, so a student who joins late still hears about
+  them. Class events are told without material; things classmates share aren't announced.
+- **Study material** (also under *Study material* on each teacher task in *Plan*): Groq picks 3-5 topics
+  to read up on and a tip on starting, once per task, from its title, paper
+  and the teacher's notes (no student data), and Peer keeps the answer for the whole class. The links
+  are search links on free sites built from those topics: YouTube lectures, the NPTEL course for the
+  paper, GeeksforGeeks, and Wikipedia for each topic. No books are suggested, and the AI never makes
+  up a URL. Offline, the material comes from the task's own title (and is looked up again once Groq is
+  back).
+- **Help me write it** opens Chat and asks Peer (Groq) about the assignment, with its paper, due date and
+  the teacher's notes: what it should cover, how to structure it and where to start. *Help me prepare*
+  does the same for a test. **Check my draft with Peer** (in the Submit box) sends what the student has
+  written so far for feedback on what's good, what's missing and what to improve. As in all of Peer's
+  chats, it guides the student and teaches the method rather than writing graded work for them.
+
+**Optional, not shown in the app:** the `extension/` folder holds *Peer Focus*, a Chrome/Edge
+extension that can name the sites (Instagram, YouTube, games...) and notify on every switch to one of
+them. It needs installing in Developer mode, so the app no longer offers it; its server routes
+(`/api/ext/...`, `/extension.zip`) and tests are kept in case you want it later.
 
 ## Setup
 
@@ -110,13 +286,13 @@ needs HTTPS.
 | 2 | Personalised study guidance | Chat, Planner | Each turn includes a learner snapshot (subjects, marks, goals, learning style, deadlines); generated study plans |
 | 3 | Monitoring learning activities & interaction patterns | `analytics.activity_summary` | Logs visits, chats, study sessions, posts and task completions; active days, peak hour, daily minutes |
 | 4 | Reminders for assignments, exams, schedules | Planner + Firebase | Due-soon/overdue badges, nudges, and push notifications 24 h and 1 h before deadlines |
-| 5 | Motivational messages | Chat sidebar, evening push | Quote of the day plus a message based on this week's engagement; praise for streaks and targets |
-| 6 | Healthy digital habits | Focus tab | Leisure screen-time log against a personal limit, daily habit tips, late-night wind-down nudge |
+| 5 | Motivational messages | Note on each visit, submissions, Chat sidebar, evening push | A note every time Peer is opened (greeting, a new line each visit, what matters today); praise for on-time submissions and kind words for late ones; quote of the day; praise for streaks and targets |
+| 6 | Healthy digital habits | Focus tab | Time away from Peer on other sites or apps noticed automatically against a healthy daily limit, encouraging reminders that say how long and point back to pending work, daily habit tips, late-night wind-down nudge |
 | 7 | Peer discussions & collaborative learning | Discuss tab | Topic threads; "Ask Peer to join in" adds a post that corrects misconceptions and invites quieter students |
 | 8 | Self-regulated learning & time management | Planner, Focus | Goals, daily targets, study blocks, Pomodoro timer, AI study plans |
 | 9 | Recommending resources | Resources tab | Khan Academy, MIT OCW, OpenStax, YouTube and Wikipedia links for weak subjects, preferred format first |
-| 10 | Adaptive interventions | Progress → Suggested next steps | Each risk factor maps to one concrete action with a link to the right tab |
-| 11 | Tracking progress & performance | Progress tab | Marks per subject, averages, trends, charts, engagement score |
+| 10 | Adaptive interventions | How it's going → What to do next | Each risk factor maps to one concrete action with a link to the right tab; students see the top two, with the plain reason |
+| 11 | Tracking progress & performance | How it's going tab | Kept short for students: one sentence on the week, days they showed up, minutes studied, average mark, tasks done, a daily study chart, *Done this week* (each task ticked off or submitted, and whether it was on time) and their marks with teachers' remarks |
 | 12 | Identifying reduced participation & academic risk | `analytics.risk_assessment` | Weighted rules (inactivity, falling study time, overdue work, low or declining scores, distraction, screen time) give a low/moderate/high level, with the evidence shown |
 | 13 | Nudging toward positive behaviour | Sidebar, push | Short, specific, positive prompts (start small, weakest subject first, protect the streak) |
 | 14 | Concentration & fewer distractions | Focus tab | Timed focus sessions, a distraction counter, automatic breaks, distractions-per-25-min metric |
@@ -124,10 +300,12 @@ needs HTTPS.
 
 ## Engagement score (0–100, last 7 days)
 
+Students don't see this score or its breakdown; it feeds the risk level and the teacher's class list.
+
 | Component | Points | Measure |
 |---|---|---|
 | Active days | 30 | days with any learning activity / 7 |
-| Study time | 30 | minutes studied / (daily target × 7) |
+| Study time | 30 | minutes studied / (daily goal of 120 min × 7) |
 | Task completion | 20 | share of tasks completed (30 days) |
 | Interaction | 10 | chats + discussion posts (10 = full marks) |
 | Focus quality | 10 | fewer distractions per 25 minutes scores higher |
@@ -140,10 +318,15 @@ All risk thresholds are in `THRESHOLDS` at the top of [analytics.py](analytics.p
 |---|---|
 | `app.py` | Flask server, JSON API, `.env` loading, demo class (`--demo`) |
 | `auth.py` | Sign-up, sign-in, class codes, password hashing, teacher-only checks |
+| `syllabus.py` | Semester classes (BCA, BCA (AI & ML)) and their papers (BCU SEP) |
 | `bot.py` | Groq integration (plus optional Claude), learner context, offline responder |
 | `database.py` | Supabase/PostgreSQL or SQLite storage; one set of SQL for both |
 | `notifications.py` | Firebase Cloud Messaging: device tokens, reminder scheduler, service worker |
 | `analytics.py` | Monitoring, progress, risk, nudges, interventions, motivation, resources |
+| `screentime.py` | Time away from Peer and its reminders; the optional Peer Focus extension's linking, time per site and nudges |
+| `encourage.py` | The note on each visit, praise for on-time submissions, kind words for late ones, the "New assignment from..." note |
+| `guides.py` | Study material for a teacher's task: topics from Groq (kept per task), links to free material |
+| `extension/` | Optional Peer Focus browser extension (not offered in the app): site list, time counting, popup |
 | `templates/index.html`, `static/` | Single-page interface |
 
 ## Research and privacy notes
@@ -151,5 +334,10 @@ All risk thresholds are in `THRESHOLDS` at the top of [analytics.py](analytics.p
 - With Groq on, chat messages and a learner snapshot (name, subjects, marks, deadlines) are sent
   to Groq's servers. With Supabase on, all records are stored in your Supabase project. Mention
   both in your ethics application and consent form, and consider pseudonyms in the Profile.
+- To pick study material, each teacher task's title, paper and notes are sent to Groq once (no student
+  data). A student's *Help me write it* and *Check my draft* messages go to Groq like any chat message.
+- While Peer is open, it records when a student leaves it and for how long (never which site), and
+  shows them reminders. Describe this in the consent form, including that teachers see only the
+  "high screen time" risk signal.
 - Prototype limits: one learner per installation (no logins), and the risk rules are transparent
   heuristics rather than a validated model.

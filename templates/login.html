@@ -7,7 +7,7 @@
   <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body class="auth-page">
@@ -37,21 +37,15 @@
       <label>Email or student ID<input name="login" autocomplete="username" required></label>
       <label>Choose a password<input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="at least 8 characters"></label>
       <button class="primary">Join the class</button>
+      <p class="hint">Got a sign-in slip from your teacher? You've already been added, so use <b>Sign in</b> with the ID and password on the slip.</p>
     </form>
 
     <form id="teacher" class="form auth-form">
-      <div class="choice" role="radiogroup" aria-label="New or existing class">
-        <label><input type="radio" name="mode" value="new" checked> Start a new class</label>
-        <label><input type="radio" name="mode" value="join"> Join a colleague's class</label>
-      </div>
-      <label data-mode="new">Class name<input name="class_name" placeholder="CS Year 1, Section A"></label>
-      <label data-mode="join" hidden>Teacher code from your colleague<input name="teacher_code" placeholder="8 characters" maxlength="8" class="code-input"></label>
-      <label>Subjects you teach in this class<input name="subjects" placeholder="Mathematics, Programming"></label>
       <label>Your name<input name="name" autocomplete="name" required placeholder="Ms Nair"></label>
       <label>Email<input name="login" autocomplete="username" required></label>
       <label>Choose a password<input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="at least 8 characters"></label>
-      <button class="primary" id="teacher-submit">Create the class</button>
-      <p class="hint" id="teacher-hint">You'll get a six-letter code to give your students. You can add more classes later.</p>
+      <button class="primary" id="teacher-submit">Create my account</button>
+      <p class="hint" id="teacher-hint">Next you'll start your classes inside Peer: pick the semester and tick the papers you teach.</p>
     </form>
 
     <p id="auth-error" class="auth-error" role="alert"></p>
@@ -60,7 +54,9 @@
 
 <script>
   const $ = (s) => document.querySelector(s);
-  document.querySelectorAll(".auth-tabs button").forEach((b) => b.addEventListener("click", () => {
+  document.addEventListener("touchstart", () => {}, { passive: true });  // lets iOS show :active press states
+  document.querySelectorAll(".auth-tabs button").forEach((b, i) => b.addEventListener("click", () => {
+    $(".auth-tabs").style.setProperty("--i", i);  // slide the segmented-control thumb
     document.querySelectorAll(".auth-tabs button").forEach((x) => x.classList.toggle("active", x === b));
     document.querySelectorAll(".auth-form").forEach((f) => f.classList.toggle("active", f.id === b.dataset.form));
     $("#auth-error").textContent = "";
@@ -75,31 +71,22 @@
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), ...extra }) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
-      if (data.class_code) sessionStorage.setItem("peer-new-class-code", data.class_code);
-      location.href = "/";
+      if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong. Try again."), { data });
+      if (data.teacher) sessionStorage.setItem("peer-new-teacher", "1");
+      location.href = data.teacher ? "/#class/create" : "/";  // a new teacher starts by creating a class
     } catch (e) {
-      $("#auth-error").textContent = e.message;
       btn.disabled = false;
+      if (e.data?.signin) {  // they already have an account (often added by their teacher): go to Sign in
+        document.querySelector('[data-form="signin"]').click();
+        $("#signin [name=login]").value = e.data.login || "";
+        $("#signin [name=password]").focus();
+      }
+      $("#auth-error").textContent = e.message;
     }
   }
   $("#signin").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/login"); });
   $("#student").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/signup", { role: "student" }); });
-  $("#teacher").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const joining = e.target.mode.value === "join";
-    // only send the field for the chosen option
-    const extra = joining ? { role: "teacher", class_name: "" } : { role: "teacher", teacher_code: "" };
-    submit(e.target, "/api/auth/signup", extra);
-  });
-  document.querySelectorAll('#teacher [name=mode]').forEach((r) => r.addEventListener("change", () => {
-    const joining = $("#teacher").mode.value === "join";
-    document.querySelectorAll("#teacher [data-mode]").forEach((el) => { el.hidden = el.dataset.mode !== (joining ? "join" : "new"); });
-    $("#teacher-submit").textContent = joining ? "Join the class" : "Create the class";
-    $("#teacher-hint").textContent = joining
-      ? "Your colleague finds the teacher code on their Your class page. You can add more classes later."
-      : "You'll get a six-letter code to give your students. You can add more classes later.";
-  }));
+  $("#teacher").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/signup", { role: "teacher" }); });
   // a shared link like /login?code=K7M2QX opens "Join a class" with the code filled in
   const code = new URLSearchParams(location.search).get("code");
   if (code) { document.querySelector('[data-form="student"]').click(); $("#student [name=class_code]").value = code.toUpperCase(); }

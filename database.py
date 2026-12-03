@@ -30,8 +30,9 @@ V1_TABLES = (
 
 TABLES = (
     "classes", "class_teachers", "class_subjects", "users", "messages", "activity", "tasks", "class_tasks", "class_task_status",
+    "assessment_items", "marks", "submissions",
     "study_sessions", "assessments", "screen_time", "discussions", "posts", "push_tokens",
-    "notifications_sent",
+    "notifications_sent", "ext_devices", "site_time", "screen_nudges", "away_time", "task_guides", "task_alerts",
 )
 
 SCHEMA = """
@@ -65,7 +66,8 @@ CREATE TABLE IF NOT EXISTS users (
     daily_study_target INTEGER DEFAULT 120,
     screen_time_limit INTEGER DEFAULT 180,
     created_at TEXT NOT NULL,
-    last_seen_at TEXT
+    last_seen_at TEXT,
+    must_change_password INTEGER NOT NULL DEFAULT 0   -- set for accounts a teacher created (imported)
 );
 CREATE TABLE IF NOT EXISTS class_teachers (         -- a class can have several teachers; a teacher several classes
     id {pk},
@@ -116,6 +118,38 @@ CREATE TABLE IF NOT EXISTS class_task_status (      -- each student's own tick o
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     done INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
+    UNIQUE (class_task_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS assessment_items (       -- a mark sheet: one assignment, internal test, seminar or project
+    id {pk},
+    class_id BIGINT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    teacher_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    class_task_id BIGINT REFERENCES class_tasks(id) ON DELETE CASCADE,  -- set for assignments
+    kind TEXT NOT NULL CHECK (kind IN ('assignment', 'internal', 'seminar', 'project')),
+    subject TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    max_score {real} NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS marks (                  -- one student's marks on one mark sheet, entered by the teacher
+    id {pk},
+    item_id BIGINT NOT NULL REFERENCES assessment_items(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    score {real},
+    remarks TEXT DEFAULT '',
+    updated_at TEXT NOT NULL,
+    UNIQUE (item_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS submissions (            -- a student's work for an assignment
+    id {pk},
+    class_task_id BIGINT NOT NULL REFERENCES class_tasks(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body TEXT DEFAULT '',
+    file_name TEXT,
+    file_type TEXT,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    file_data {blob},
+    submitted_at TEXT NOT NULL,
     UNIQUE (class_task_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS study_sessions (
@@ -171,6 +205,64 @@ CREATE TABLE IF NOT EXISTS notifications_sent (
     key TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL
 );
+-- browsers a student linked with the Peer Focus extension (screentime.py)
+CREATE TABLE IF NOT EXISTS ext_devices (
+    id {pk},
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label TEXT DEFAULT '',
+    link_code TEXT,                    -- one-time code shown on the Focus page, until used
+    link_expires TEXT,
+    token_hash TEXT UNIQUE,            -- sha256 of the extension's token; NULL once unlinked
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT
+);
+-- seconds a student spent on each listed site per day, as counted by one linked browser
+CREATE TABLE IF NOT EXISTS site_time (
+    id {pk},
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id BIGINT NOT NULL,
+    day TEXT NOT NULL,
+    site TEXT NOT NULL,
+    seconds INTEGER NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (device_id, day, site)
+);
+-- each time a student left Peer (another tab, site or app) while it was open, and for how long
+CREATE TABLE IF NOT EXISTS away_time (
+    id {pk},
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    seconds INTEGER NOT NULL,
+    during_focus INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+-- the supportive nudges sent about screen time: threshold > 0 time totals, 0 opening a site, -1 away from Peer
+CREATE TABLE IF NOT EXISTS screen_nudges (
+    id {pk},
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    threshold INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    url TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+-- study material for a teacher's task: the topics the AI picked (JSON), made once and shared by the class
+CREATE TABLE IF NOT EXISTS task_guides (
+    id {pk},
+    class_task_id BIGINT NOT NULL UNIQUE REFERENCES class_tasks(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+-- which new tasks each student has been told about in Peer (the "New task from..." note)
+CREATE TABLE IF NOT EXISTS task_alerts (
+    id {pk},
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    class_task_id BIGINT NOT NULL REFERENCES class_tasks(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, class_task_id)
+);
 CREATE INDEX IF NOT EXISTS ix_users_class ON users (class_id);
 CREATE INDEX IF NOT EXISTS ix_subjects_class ON class_subjects (class_id);
 CREATE INDEX IF NOT EXISTS ix_class_teachers_user ON class_teachers (user_id);
@@ -179,6 +271,14 @@ CREATE INDEX IF NOT EXISTS ix_activity_user ON activity (user_id, created_at);
 CREATE INDEX IF NOT EXISTS ix_tasks_user ON tasks (user_id);
 CREATE INDEX IF NOT EXISTS ix_class_tasks_class ON class_tasks (class_id, due_at);
 CREATE INDEX IF NOT EXISTS ix_cts_user ON class_task_status (user_id);
+CREATE INDEX IF NOT EXISTS ix_site_time_user ON site_time (user_id, day);
+CREATE INDEX IF NOT EXISTS ix_away_time_user ON away_time (user_id, day);
+CREATE INDEX IF NOT EXISTS ix_screen_nudges_user ON screen_nudges (user_id, day);
+CREATE INDEX IF NOT EXISTS ix_ext_devices_user ON ext_devices (user_id);
+CREATE INDEX IF NOT EXISTS ix_items_class ON assessment_items (class_id);
+CREATE INDEX IF NOT EXISTS ix_items_task ON assessment_items (class_task_id);
+CREATE INDEX IF NOT EXISTS ix_marks_user ON marks (user_id);
+CREATE INDEX IF NOT EXISTS ix_submissions_task ON submissions (class_task_id);
 CREATE INDEX IF NOT EXISTS ix_sessions_user ON study_sessions (user_id, created_at);
 CREATE INDEX IF NOT EXISTS ix_assess_user ON assessments (user_id);
 CREATE INDEX IF NOT EXISTS ix_discussions_class ON discussions (class_id);
@@ -323,6 +423,10 @@ def _upgrade(run) -> None:
         run("ALTER TABLE classes ADD COLUMN teacher_code TEXT")
     if "teacher_id" not in _columns(run, "class_subjects"):
         run("ALTER TABLE class_subjects ADD COLUMN teacher_id BIGINT")
+    for short, full in (("I BCA", "I Semester BCA"), ("II BCA", "II Semester BCA"), ("III BCA", "III Semester BCA")):
+        run("UPDATE classes SET name = ? WHERE name = ?", (full, short))
+    if "must_change_password" not in _columns(run, "users"):
+        run("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
     # the class creator teaches there, and teaches the subjects added before subjects had teachers
     run("INSERT INTO class_teachers (class_id, user_id, created_at) "
         "SELECT c.id, c.teacher_id, c.created_at FROM classes c WHERE c.teacher_id IS NOT NULL "
@@ -336,7 +440,7 @@ def init_db() -> list[str]:
     """Create tables. Returns the names of any old tables that were renamed to v1_*."""
     if PG_URL:
         check_connection()
-        ddl = SCHEMA.format(pk="BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY", real="DOUBLE PRECISION")
+        ddl = SCHEMA.format(pk="BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY", real="DOUBLE PRECISION", blob="BYTEA")
         # drop "-- comments" first: they may contain ";" and statements are split on ";"
         ddl = "\n".join(line.split("--", 1)[0] for line in ddl.splitlines())
         # Row Level Security with no policies: Supabase's public REST API (anon key) can't read
@@ -351,7 +455,7 @@ def init_db() -> list[str]:
     conn = sqlite3.connect(DB_PATH)
     try:
         renamed = _retire_v1_tables(lambda sql, params=(): conn.execute(sql, params))
-        conn.executescript(SCHEMA.format(pk="INTEGER PRIMARY KEY AUTOINCREMENT", real="REAL"))
+        conn.executescript(SCHEMA.format(pk="INTEGER PRIMARY KEY AUTOINCREMENT", real="REAL", blob="BLOB"))
         _upgrade(lambda sql, params=(): conn.execute(sql, params))
         conn.commit()
     finally:
@@ -379,8 +483,8 @@ def end_request_cache() -> None:
 # trip, so for analytics we fetch the relevant learners' rows in ONE query and answer the
 # queries from an in-memory SQLite copy. Writes always go to the real database.
 
-SNAPSHOT_TABLES = ("users", "activity", "tasks", "class_tasks", "class_task_status",
-                   "study_sessions", "assessments", "screen_time")
+SNAPSHOT_TABLES = ("users", "activity", "tasks", "class_tasks", "class_task_status", "assessment_items", "marks",
+                   "study_sessions", "assessments", "screen_time", "site_time", "away_time")
 _USER_COLUMNS = ("id, name, login, role, class_id, course, subjects, goals, learning_style, "
                  "daily_study_target, screen_time_limit, created_at, last_seen_at")
 _snapshot: contextvars.ContextVar[sqlite3.Connection | None] = contextvars.ContextVar("snapshot", default=None)
@@ -405,11 +509,15 @@ def read_snapshot(user_ids: list[int] | None = None, class_id: int | None = None
         "tasks": "SELECT * FROM tasks t WHERE t.user_id = ANY(?)",
         "class_tasks": "SELECT * FROM class_tasks t WHERE t.class_id = ?",
         "class_task_status": "SELECT t.* FROM class_task_status t JOIN class_tasks c ON c.id = t.class_task_id WHERE c.class_id = ?",
+        "assessment_items": "SELECT * FROM assessment_items t WHERE t.class_id = ?",
+        "marks": "SELECT * FROM marks t WHERE t.user_id = ANY(?)",
         "study_sessions": "SELECT * FROM study_sessions t WHERE t.user_id = ANY(?)",
         "assessments": "SELECT * FROM assessments t WHERE t.user_id = ANY(?)",
         "screen_time": "SELECT * FROM screen_time t WHERE t.user_id = ANY(?)",
+        "site_time": "SELECT * FROM site_time t WHERE t.user_id = ANY(?)",
+        "away_time": "SELECT * FROM away_time t WHERE t.user_id = ANY(?)",
     }
-    args = {"users": (cid, ids), "class_tasks": (cid,), "class_task_status": (cid,)}
+    args = {"users": (cid, ids), "class_tasks": (cid,), "class_task_status": (cid,), "assessment_items": (cid,)}
     select, params = [], []
     for table, sub in parts.items():
         select.append(f"(SELECT COALESCE(json_agg(t), '[]'::json) FROM ({sub}) t) AS {table}")
@@ -419,7 +527,7 @@ def read_snapshot(user_ids: list[int] | None = None, class_id: int | None = None
 
     mem = sqlite3.connect(":memory:", check_same_thread=False)
     mem.row_factory = sqlite3.Row
-    mem.executescript(SCHEMA.format(pk="INTEGER PRIMARY KEY", real="REAL").replace("NOT NULL REFERENCES", "REFERENCES"))
+    mem.executescript(SCHEMA.format(pk="INTEGER PRIMARY KEY", real="REAL", blob="BLOB").replace("NOT NULL REFERENCES", "REFERENCES"))
     mem.execute("PRAGMA foreign_keys = OFF")
     for table in SNAPSHOT_TABLES:
         for r in data[table]:

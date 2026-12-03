@@ -3,3 +3,11 @@ firebase-service-account.json
 *service-account*.json
 peerbot.db
 __pycache__/
+# nominal rolls: students' personal data, never pushed
+*Students list*.xlsx
+rolls/
+# sign-in lists and filled-in student sheets: student IDs and temporary passwords, never pushed
+*logins*.csv
+peer-students-template*.xlsx
+# reference material, not part of the app
+SORRY-STEVE-*.pdf

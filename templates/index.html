@@ -7,7 +7,7 @@
   <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -25,8 +25,8 @@
     <button data-tab="planner" data-role="student"><span class="n"></span>Plan</button>
     <button data-tab="focus" data-role="student"><span class="n"></span>Focus</button>
     <button data-tab="progress" data-role="student"><span class="n"></span>How it's going</button>
-    <button data-tab="class" data-role="teacher"><span class="n"></span>Your class</button>
-    <button data-tab="homework" data-role="teacher"><span class="n"></span>Homework</button>
+    <button data-tab="class" data-role="teacher"><span class="n"></span>Class</button>
+    <button data-tab="tasks" data-role="teacher"><span class="n"></span>Tasks / Homework</button>
     <button data-tab="discuss"><span class="n"></span>Study group</button>
     <button data-tab="resources" data-role="student"><span class="n"></span>Reading list</button>
     <button data-tab="profile"><span class="n"></span>About you</button>
@@ -112,7 +112,7 @@
           <button class="primary">Make a plan</button>
         </form>
       </div>
-      <div id="plan-output" class="md muted">I'll work around your deadlines, your weaker subjects and how much time you said you have each day.</div>
+      <div id="plan-output" class="md muted">I'll work around your deadlines and your weaker subjects, with about two hours of study a day.</div>
     </div>
   </section>
 
@@ -137,145 +137,225 @@
         <button id="distraction-btn" class="link" title="Note it down instead of acting on it">Got distracted? Tap here instead of picking up your phone (<span id="distraction-count">0</span>)</button>
       </div>
       <div class="panel">
-        <h2>Screen time</h2>
-        <form id="screen-form" class="form inline-form">
-          <label>Roughly how many minutes did you spend on your phone or games yesterday, not counting study?<input name="minutes" type="number" min="0" max="1440" required placeholder="120"></label>
-          <button class="primary">Save</button>
-        </form>
-        <p id="screen-summary" class="muted"></p>
+        <h2>This week</h2>
+        <div id="focus-stats" class="stats"></div>
         <h3>Worth trying</h3>
         <p id="habit-tip" class="tip"></p>
-        <h3>This week</h3>
-        <div id="focus-stats" class="stats"></div>
       </div>
+    </div>
+
+    <div class="panel screen-panel">
+      <div class="panel-head">
+        <h2>Screen time</h2>
+        <span class="muted" id="screen-status"></span>
+      </div>
+      <div class="screen-grid">
+        <div>
+          <p class="label">Today on other sites or apps</p>
+          <p class="screen-today"><span id="screen-today-total">0</span> min</p>
+          <p id="away-facts" class="muted away-facts"></p>
+          <ul id="away-list" class="away-list" aria-label="Times you left Peer today"></ul>
+        </div>
+        <div>
+          <p class="label">Last 7 days</p>
+          <div id="screen-week" class="chart week-chart"></div>
+          <p id="screen-summary" class="muted"></p>
+        </div>
+      </div>
+      <div id="screen-nudges"></div>
+      <p class="hint away-hint">Peer counts this by itself while it's open in your browser: each time you switch to another
+        tab, site or app, and for how long. It sends you a reminder while you're away and says how long it's been.
+        It can't see which sites you visit, and your teachers never see this.</p>
     </div>
   </section>
 
-  <!-- PROGRESS: tracking, monitoring, risk, interventions -->
+  <!-- PROGRESS: the student's last 7 days, kept short: a sentence, four numbers, what to do next, study, tasks done, marks -->
   <section id="tab-progress" class="tab">
     <header class="page-head">
       <h1>How it's going</h1>
-      <p>An honest look at the last week. Nothing here is a grade.</p>
+      <p>Your last 7 days, in short. Nothing here is a grade.</p>
     </header>
+    <p id="week-headline" class="week-headline"></p>
     <div class="stats-row" id="kpis"></div>
     <div class="grid2">
       <div class="panel">
-        <h2>Anything to worry about?</h2>
-        <div id="risk"></div>
-        <h3>What I'd do next</h3>
+        <h2>What to do next</h2>
         <ul id="interventions" class="interventions"></ul>
       </div>
-      <div class="panel">
-        <h2>Your week, broken down</h2>
-        <div id="engagement"></div>
-      </div>
-    </div>
-    <div class="grid2">
       <div class="panel viz-root">
         <h2>Minutes studied each day</h2>
         <div id="study-chart" class="chart"></div>
       </div>
-      <div class="panel viz-root">
-        <h2>Average mark by subject</h2>
-        <div id="subject-chart" class="chart"></div>
-      </div>
     </div>
-    <div class="panel">
-      <div class="panel-head">
-        <h2>Marks</h2>
-        <form id="assess-form" class="inline">
-          <select name="subject" data-subjects="required" aria-label="Subject" required></select>
-          <input name="title" placeholder="Test or quiz">
-          <input name="score" type="number" step="0.5" min="0" placeholder="Got" required>
-          <input name="max_score" type="number" step="0.5" min="1" value="100" title="Out of" aria-label="Out of">
-          <button class="primary">Add</button>
-        </form>
-      </div>
-      <table class="table"><thead><tr><th>Date</th><th>Subject</th><th>Test</th><th class="num">Mark</th><th></th></tr></thead>
-        <tbody id="assess-table"></tbody></table>
-    </div>
-  </section>
-
-  <!-- TEACHER: class roster with early-warning signals -->
-  <section id="tab-class" class="tab">
-    <header class="page-head">
-      <h1 id="class-title">Your class</h1>
-      <p id="class-teachers">Who's keeping up and who might need a word. You see activity and risk signals here, never students' private chats.</p>
-    </header>
-    <div class="panel join-panel">
-      <div>
-        <h2>Invite students</h2>
-        <p class="muted" style="margin:0">Give them this code, or send the link. They pick "Join a class" and type it in.</p>
-      </div>
-      <div class="join-code">
-        <span id="class-code" class="code">······</span>
-        <button id="copy-link-btn">Copy join link</button>
-        <button class="link" id="new-code-btn" title="The old code stops working">New code</button>
-      </div>
-      <p class="teacher-code-line">Another teacher takes a subject in this class? Give them the teacher code
-        <b id="teacher-code" class="code-inline"></b>. They choose "Join a colleague's class". Never give this one to students.</p>
-    </div>
-    <div class="panel">
-      <div class="panel-head">
-        <h2>Subjects in this class</h2>
-        <form id="subject-form" class="inline">
-          <input name="names" placeholder="Add a subject you teach here (or several, with commas)" aria-label="New subject" required>
-          <button class="primary">Add</button>
-        </form>
-      </div>
-      <ul id="subject-list-edit" class="subject-chips"></ul>
-      <p class="hint" style="margin-top:.6rem">Each subject belongs to the teacher who teaches it. You post homework for yours; students pick from all of them when they log marks, study time and tasks.</p>
-    </div>
-    <div class="panel">
-      <div class="panel-head"><h2>Students</h2><span id="roster-count" class="muted"></span></div>
-      <table class="table roster">
-        <thead><tr><th>Student</th><th>Risk</th><th class="num">Engagement</th><th class="num">Study (7 days)</th><th class="num">Your subjects</th><th class="num">All subjects</th><th class="num">Overdue</th><th>Last seen</th></tr></thead>
-        <tbody id="roster"></tbody>
-      </table>
-    </div>
-    <div class="panel">
-      <h2>All your classes</h2>
-      <ul id="my-classes" class="class-list"></ul>
-      <div class="grid2 class-forms">
-        <form id="new-class-form" class="form">
-          <h3>Start another class</h3>
-          <label>Class name<input name="name" required placeholder="CS Year 2, Section A"></label>
-          <label>Subjects you teach there<input name="subjects" placeholder="Mathematics"></label>
-          <button>Create class</button>
-        </form>
-        <form id="join-class-form" class="form">
-          <h3>Join a colleague's class</h3>
-          <label>Their teacher code<input name="teacher_code" required maxlength="8" class="code-input" placeholder="8 characters"></label>
-          <p class="hint" style="margin:0">Then add the subjects you teach there on its Your class page.</p>
-          <button>Join class</button>
-        </form>
-      </div>
-    </div>
-  </section>
-
-  <!-- TEACHER: post homework, see who has finished -->
-  <section id="tab-homework" class="tab">
-    <header class="page-head">
-      <h1>Homework</h1>
-      <p>Anything you post here goes straight onto every student's Plan page, and their phone if they've turned notifications on.</p>
-    </header>
     <div class="grid2">
       <div class="panel">
-        <h2>Post something</h2>
+        <h2>Done this week</h2>
+        <ul id="done-list" class="marks-list done-list"></ul>
+      </div>
+      <div class="panel">
+        <h2>Your marks</h2>
+        <ul id="marks-list" class="marks-list"></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- TEACHER main tab 1: Class (create, your classes + students, invite) -->
+  <section id="tab-class" class="tab">
+    <header class="page-head">
+      <h1 id="class-title">Class</h1>
+      <p id="class-teachers">Set up your classes, invite students and choose the papers you teach.</p>
+    </header>
+    <nav class="subtabs" role="tablist" aria-label="Class">
+      <button role="tab" data-sub="create">Create Class</button>
+      <button role="tab" data-sub="classes">Your Classes</button>
+      <button role="tab" data-sub="invite">Invite Students</button>
+    </nav>
+
+    <div class="subpanel" data-sub="create">
+      <div class="panel narrow">
+        <h2>Start a new class</h2>
+        <form id="new-class-form" class="form">
+          <label>Class<select name="name" required><option value="" disabled selected>Choose the semester</option>{% for label, names in class_groups %}<optgroup label="{{ label }}">{% for n in names %}<option>{{ n }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
+          <fieldset class="papers" id="new-papers" hidden><legend>Papers you teach there</legend><div class="paper-list"></div>
+            <p class="hint">Core papers from the Bengaluru City University SEP syllabus (no labs).</p></fieldset>
+          <button class="primary">Create class</button>
+        </form>
+        <p class="hint">Next you'll add students, either by sharing a six-letter code or by uploading an Excel sheet.</p>
+      </div>
+    </div>
+
+    <div class="subpanel" data-sub="classes">
+      <div class="panel">
+        <h2>Your classes</h2>
+        <ul id="my-classes" class="class-list"></ul>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Students</h2><span id="roster-count" class="muted"></span></div>
+        <p class="hint" style="margin:-.4rem 0 .8rem">Who's keeping up and who might need a word. You see activity and risk signals here, never students' private chats.</p>
+        <table class="table roster">
+          <thead><tr><th>Student</th><th>Risk</th><th class="num">Engagement</th><th class="num">Study (7 days)</th><th class="num">Your subjects</th><th class="num">All subjects</th><th class="num">Overdue</th><th>Last seen</th></tr></thead>
+          <tbody id="roster"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="subpanel" data-sub="invite">
+      <div class="panel join-panel">
+        <div>
+          <h2>Invite students</h2>
+          <p class="muted" style="margin:0">Give them this code, or send the link. They pick "Join a class" and type it in. Students you added from an
+            Excel sheet already have accounts: give them their sign-in slips instead.</p>
+        </div>
+        <div class="join-code">
+          <span id="class-code" class="code">······</span>
+          <button id="copy-link-btn">Copy join link</button>
+          <button class="link" id="new-code-btn" title="The old code stops working">New code</button>
+        </div>
+      </div>
+
+      <div class="panel" id="slips-panel">
+        <div class="panel-head">
+          <h2>Sign-in slips</h2>
+          <button class="primary" id="slips-btn">Download sign-in slips</button>
+        </div>
+        <p id="slips-text" class="slips-text"></p>
+        <p class="hint" style="margin:.2rem 0 0">For students you added from an Excel sheet who haven't signed in yet. Each slip has
+          the student's ID and a temporary password, and they choose their own password the first time they sign in.
+          New slips replace the temporary passwords on any slips or lists made earlier.</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Add students from an Excel sheet</h2>
+          <a class="button-link" href="/api/class/students/template">Download template</a>
+        </div>
+        <p class="hint" style="margin:-.4rem 0 1rem">One student per row: <b>name</b> and <b>email or student ID / USN</b>. A <b>password</b> column is optional.
+          Anyone without one gets a temporary password, and every student chooses their own password the first time they sign in.</p>
+        <form id="import-form" class="import-form">
+          <input type="file" name="file" accept=".xlsx,.csv" required aria-label="Excel or CSV file">
+          <button class="primary">Check the sheet</button>
+        </form>
+        <div id="import-result"></div>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- TEACHER main tab 2: Tasks / Homework (subjects handled, create a task, track submissions, review and assign marks, consolidated mark sheet) -->
+  <section id="tab-tasks" class="tab">
+    <header class="page-head">
+      <h1>Tasks / Homework</h1>
+      <p>Your papers, the work you post for them, who has submitted it, and their marks. Everything you post appears on every student's Plan page.</p>
+    </header>
+    <nav class="subtabs" role="tablist" aria-label="Tasks">
+      <button role="tab" data-sub="subjects">Subjects handled</button>
+      <button role="tab" data-sub="create">Create Task</button>
+      <button role="tab" data-sub="track">Track Submissions</button>
+      <button role="tab" data-sub="review">Review and Assign Marks</button>
+      <button role="tab" data-sub="consolidated">Consolidated Mark Sheet</button>
+    </nav>
+
+    <div class="subpanel" data-sub="subjects">
+      <p id="handled-summary" class="handled-summary">Every paper you teach, class by class.</p>
+      <div id="handled-list"></div>
+      <p class="hint">Each paper has one teacher in a class. <b>Create task</b> next to a paper opens <i>Create Task</i> with that
+        paper chosen. Students pick from all of a class's papers when they log study time and tasks. Removing a paper keeps
+        the homework and marks already saved under it.</p>
+    </div>
+
+    <div class="subpanel" data-sub="create">
+      <div class="panel narrow">
+        <h2>Post a task</h2>
         <form id="homework-form" class="form">
-          <label>Title<input name="title" required placeholder="Calculus problem set 5"></label>
+          <label>Title<input name="title" required placeholder="Sets and relations problem set"></label>
           <div class="row">
-            <label>Kind<select name="kind"><option value="assignment">Assignment</option><option value="exam">Exam or test</option><option value="event">Class event</option></select></label>
-            <label>Subject<select name="subject" data-subjects="mine"></select></label>
+            <label>Kind<select name="kind"><option value="assignment">Assignment (students submit it)</option><option value="project">Project work (students submit it)</option><option value="exam">Exam or test</option><option value="event">Class event</option></select></label>
+            <label>Paper<select name="paper" id="hw-paper" required></select></label>
           </div>
           <label>Due<input name="due_at" type="datetime-local" required></label>
           <label>Details, if any<textarea name="details" rows="3" placeholder="Questions 1-12 from chapter 5. Show your working."></textarea></label>
           <button class="primary">Post to the class</button>
         </form>
+        <p class="hint">Students get a notification. Assignments and project work are submitted on their Plan page; you'll see them under
+          <i>Track Submissions</i>. Set the marks (<i>Marks out of</i>) under <i>Review and Assign Marks</i> whenever you're ready.</p>
       </div>
+    </div>
+
+    <div class="subpanel" data-sub="track">
       <div class="panel">
-        <h2>Posted</h2>
+        <div class="panel-head"><h2>Posted tasks</h2><span class="muted">Who has submitted, and who hasn't yet</span></div>
         <ul id="homework-list" class="tasks homework"></ul>
+      </div>
+    </div>
+
+    <div class="subpanel" data-sub="review">
+      <div class="grid-review">
+        <div class="review-left">
+          <div class="panel">
+            <h2>Tasks created</h2>
+            <ul id="review-tasks" class="review-tasks"></ul>
+            <p class="hint">Set each task's <b>Marks out of</b> here (<b>Create sheet</b> the first time; you can change it later),
+              then <b>Review and assign marks</b> opens its sheet alongside. Tests get an internal assessment sheet; class events have no marks.</p>
+          </div>
+        </div>
+        <div class="panel sheet-side" id="sheet">
+          <p class="muted sheet-empty">Choose <b>Review and assign marks</b> on a task to type marks here.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="subpanel" data-sub="consolidated">
+      <div class="panel" id="consolidated-panel">
+        <div class="panel-head">
+          <h2>Consolidated mark sheet</h2>
+          <div class="cons-tools">
+            <select id="cons-paper" aria-label="Paper"></select>
+            <a id="cons-download" class="button-link" href="#">Download Excel</a>
+          </div>
+        </div>
+        <div id="consolidated" class="consolidated"></div>
+        <p class="hint">Every mark sheet of your tasks for the chosen paper in this class, one column each.
+          A blank means not marked yet or absent, and counts as 0 in the total.</p>
       </div>
     </div>
   </section>
@@ -333,10 +413,6 @@
             <option value="practice">doing practice problems</option>
             <option value="mixed">a bit of everything</option>
           </select></label>
-        <div class="row" data-role="student">
-          <label>Minutes of study a day you're aiming for<input name="daily_study_target" type="number" min="10" max="900"></label>
-          <label>Leisure screen time you're happy with (min)<input name="screen_time_limit" type="number" min="0" max="1440"></label>
-        </div>
         <button class="primary">Save</button>
       </form>
       <div class="danger-zone">
@@ -355,6 +431,20 @@
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<!-- Peer's notes to students: on opening Peer, and when work is submitted or ticked off -->
+<div id="peer-note" class="peer-note" role="status" aria-live="polite">
+  <button class="pn-close" type="button" aria-label="Close">×</button>
+  <p class="pn-label">From Peer</p>
+  <h3 class="pn-title"></h3>
+  <p class="pn-quote"></p>
+  <p class="pn-body"></p>
+  <p class="pn-links-label" hidden>Study material to start from</p>
+  <ul class="pn-links" hidden></ul>
+  <div class="pn-actions">
+    <button class="primary small pn-help" type="button" hidden></button>
+    <a class="pn-link link" href="#planner" hidden>Open Plan</a>
+  </div>
+</div>
 <datalist id="subject-list"></datalist>
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 <script src="{{ url_for('static', filename='app.js') }}"></script>

@@ -12,6 +12,7 @@ from functools import wraps
 from flask import Blueprint, abort, g, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import syllabus
 from database import execute, now, one, rows
 
 bp = Blueprint("auth", __name__)
@@ -38,7 +39,7 @@ def new_class_code() -> str:
 
 def public_user(u: dict) -> dict:
     keep = ("id", "name", "login", "role", "class_id", "course", "subjects", "goals",
-            "learning_style", "daily_study_target", "screen_time_limit")
+            "learning_style", "daily_study_target", "screen_time_limit", "must_change_password")
     return {k: u.get(k) for k in keep}
 
 
@@ -67,25 +68,20 @@ def teacher_required(view):
     return wrapper
 
 
-def create_user(name: str, login: str, password: str, role: str, class_id: int | None) -> int:
+def create_user(name: str, login: str, password: str, role: str, class_id: int | None,
+                must_change_password: bool = False) -> int:
     return execute(
-        "INSERT INTO users (name, login, password_hash, role, class_id, created_at) VALUES (?,?,?,?,?,?) RETURNING id",
-        (name, login.lower(), generate_password_hash(password), role, class_id, now()),
+        "INSERT INTO users (name, login, password_hash, role, class_id, created_at, must_change_password) "
+        "VALUES (?,?,?,?,?,?,?) RETURNING id",
+        (name, login.lower(), generate_password_hash(password), role, class_id, now(), 1 if must_change_password else 0),
     )
 
 
-def new_teacher_code() -> str:
-    """Eight characters, so it can't be confused with a six-letter student code."""
-    while True:
-        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
-        if not one("SELECT id FROM classes WHERE teacher_code = ?", (code,)):
-            return code
+PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes (l/1, o/0) for passwords read off a sheet
 
 
-def ensure_teacher_codes() -> None:
-    """Classes made before teacher codes existed get one."""
-    for c in rows("SELECT id FROM classes WHERE teacher_code IS NULL"):
-        execute("UPDATE classes SET teacher_code = ? WHERE id = ?", (new_teacher_code(), c["id"]))
+def temporary_password() -> str:
+    return "".join(secrets.choice(PASSWORD_ALPHABET) for _ in range(10))
 
 
 def is_class_teacher(class_id: int, user_id: int) -> bool:
@@ -100,14 +96,46 @@ def join_class_as_teacher(class_id: int, teacher_id: int) -> None:
 
 
 def create_class(name: str, teacher_id: int, subjects: list[str] | None = None) -> dict:
-    code, tcode = new_class_code(), new_teacher_code()
+    code = new_class_code()
     cid = execute(
-        "INSERT INTO classes (name, code, teacher_code, teacher_id, created_at) VALUES (?,?,?,?,?) RETURNING id",
-        (name, code, tcode, teacher_id, now()),
+        "INSERT INTO classes (name, code, teacher_id, created_at) VALUES (?,?,?,?) RETURNING id",
+        (name, code, teacher_id, now()),
     )
     join_class_as_teacher(cid, teacher_id)
     add_subjects(cid, subjects or [], teacher_id)
-    return {"id": cid, "name": name, "code": code, "teacher_code": tcode}
+    return {"id": cid, "name": name, "code": code}
+
+
+def class_name_from(raw, teacher_id: int | None = None) -> str:
+    """A class chosen from syllabus.CLASS_NAMES, ignoring capitals and spaces ('III Semester BCA(AI&ML)' works).
+    A teacher can't have the same class twice."""
+    squash = lambda s: "".join(str(s or "").split()).lower()
+    value = next((n for n in syllabus.CLASS_NAMES if squash(n) == squash(raw)), None)
+    if not value:
+        abort(400, "Choose the class: " + ", ".join(syllabus.CLASS_NAMES) + ".")
+    if teacher_id and one("SELECT c.id FROM class_teachers t JOIN classes c ON c.id = t.class_id "
+                          "WHERE t.user_id = ? AND c.name = ?", (teacher_id, value)):
+        abort(400, f"You already have {value}. Open it from Your Classes.")
+    return value
+
+
+def papers_from(class_name: str, raw, required: bool = True) -> list[str]:
+    """The papers a teacher picked, checked against the class's core papers in the syllabus.
+    Returns the syllabus spelling. Older classes not tied to a semester accept any name."""
+    picked = clean_subjects(raw)
+    allowed = syllabus.papers_for(class_name)
+    if required and not picked:
+        abort(400, "Tick at least one paper you teach in this class.")
+    if allowed is None:
+        return picked
+    by_title = {p["title"].lower(): p["title"] for p in allowed}
+    out = []
+    for name in picked:
+        if name.lower() not in by_title:
+            abort(400, f"\u201c{name}\u201d isn't a core paper of {class_name}. Choose from: "
+                       + ", ".join(p["title"] for p in allowed) + ".")
+        out.append(by_title[name.lower()])
+    return out
 
 
 def clean_subjects(raw) -> list[str]:
@@ -166,8 +194,13 @@ def signup():
         abort(400, "Use your email or student ID (no spaces) to sign in.")
     if len(password) < 8:
         abort(400, "Passwords need at least 8 characters.")
-    if one("SELECT id FROM users WHERE login = ?", (login,)):
-        abort(400, "Someone already signed up with that email or ID. Try signing in instead.")
+    existing = one("SELECT role, must_change_password FROM users WHERE login = ?", (login,))
+    if existing:  # send them to Sign in (with their ID filled in) instead of a dead end
+        added = existing["role"] == "student" and existing["must_change_password"]
+        return jsonify(signin=True, login=login, error=(
+            "Your teacher has already added you to Peer, so you don't need to join. Sign in with your ID and "
+            "the temporary password on the sign-in slip from your teacher." if added else
+            "There's already an account with that email or ID. Sign in with it instead.")), 400
 
     if role == "student":
         code = (d.get("class_code") or "").strip().upper()
@@ -177,24 +210,9 @@ def signup():
         _sign_in(create_user(name, login, password, "student", cls["id"]))
         return jsonify(ok=True)
 
-    # a teacher either joins a colleague's class (teacher code) or starts a new one
-    tcode = (d.get("teacher_code") or "").strip().upper()
-    if tcode:
-        cls = one("SELECT * FROM classes WHERE teacher_code = ?", (tcode,))
-        if not cls:
-            abort(400, "That teacher code doesn't match any class. Ask the colleague who set it up.")
-        teacher_id = create_user(name, login, password, "teacher", None)
-        join_class_as_teacher(cls["id"], teacher_id)
-        add_subjects(cls["id"], clean_subjects(d.get("subjects") or ""), teacher_id)
-        _sign_in(teacher_id)
-        return jsonify(ok=True)
-    class_name = (d.get("class_name") or "").strip()
-    if not class_name:
-        abort(400, "Give your class a name (e.g. 'CS Year 1, Section A'), or enter a colleague's teacher code.")
-    teacher_id = create_user(name, login, password, "teacher", None)
-    cls = create_class(class_name, teacher_id, clean_subjects(d.get("subjects") or ""))
-    _sign_in(teacher_id)
-    return jsonify(ok=True, class_code=cls["code"])
+    # teachers sign up with just an account; they start classes in the app (Class → Create Class)
+    _sign_in(create_user(name, login, password, "teacher", None))
+    return jsonify(ok=True, teacher=True)
 
 
 @bp.post("/api/auth/login")
@@ -226,5 +244,8 @@ def change_password():
         abort(400, "Your current password isn't right.")
     if len(d.get("new") or "") < 8:
         abort(400, "New passwords need at least 8 characters.")
-    execute("UPDATE users SET password_hash = ? WHERE id = ?", (generate_password_hash(d["new"]), current_user()["id"]))
+    if d["new"] == d.get("current"):
+        abort(400, "Choose a password that's different from the one you were given.")
+    execute("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+            (generate_password_hash(d["new"]), current_user()["id"]))
     return jsonify(ok=True)

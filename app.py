@@ -5,10 +5,12 @@ Demo class:     python app.py --demo   (creates a sample class with a teacher an
 """
 from __future__ import annotations
 
+import io
 import os
 import random
 import secrets
 import sys
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -42,13 +44,17 @@ def ensure_secret_key() -> str:
 
 load_env_file()
 
-from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, session, stream_with_context
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, session, stream_with_context
 
 import analytics
 import auth
 import bot
 import database
+import encourage
+import guides
 import notifications
+import screentime
+import syllabus
 from auth import current_user, login_required, teacher_required
 from database import execute, init_db, log_activity, now, one, rows
 
@@ -58,6 +64,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+    MAX_CONTENT_LENGTH=11 * 1024 * 1024,  # assignment uploads: 10 MB file + form fields
 )
 app.register_blueprint(auth.bp)
 
@@ -70,7 +77,6 @@ except Exception as e:
         f"\nCould not set up the {database.backend()} database:\n  {detail}\n"
         + ("Check SUPABASE_DB_PASSWORD in .env (or leave it blank to use the local SQLite file).\n" if auth_problem else "")
     )
-auth.ensure_teacher_codes()
 if RENAMED:
     print(f" * Upgraded to multi-user. Old single-student tables kept as: {', '.join('v1_' + t for t in RENAMED)}")
 
@@ -80,7 +86,7 @@ if RENAMED:
 @app.before_request
 def _load_user():
     g.user = None
-    if request.endpoint in ("static", "firebase_sw"):
+    if request.endpoint in ("static", "firebase_sw", "get_syllabus"):
         return  # no database work for files
     database.begin_request_cache()
     user_id = session.get("uid")
@@ -133,7 +139,7 @@ def subjects_of(class_id: int) -> list[dict]:
         "LEFT JOIN users u ON u.id = s.teacher_id WHERE s.class_id = ? ORDER BY LOWER(s.name)", (class_id,))
 
 
-def subject_from(d: dict, required: bool = False, mine_only: bool = False) -> str:
+def subject_from(d: dict, required: bool = False, mine_only: bool = False, class_id: int | None = None) -> str:
     """The subject in a request, checked against the class's list (or, for teachers posting, the
     subjects they teach there). Returns the class's spelling."""
     value = " ".join(str(d.get("subject") or "").split())
@@ -141,7 +147,7 @@ def subject_from(d: dict, required: bool = False, mine_only: bool = False) -> st
         if required:
             abort(400, "Pick a subject.")
         return ""
-    for s in subjects_of(my_class_id()):
+    for s in subjects_of(class_id or my_class_id()):
         if s["name"].lower() == value.lower():
             if mine_only and s["teacher_id"] != me()["id"]:
                 abort(403, f"{s['name']} is taught by {s['teacher_name'] or 'another teacher'} in this class. "
@@ -150,8 +156,9 @@ def subject_from(d: dict, required: bool = False, mine_only: bool = False) -> st
     abort(400, f"“{value}” isn't one of your class's subjects. Pick one from the list.")
 
 
-for code in (400, 403, 404, 429):
+for code in (400, 401, 403, 404, 429):
     app.register_error_handler(code, lambda e, code=code: (jsonify(error=e.description), code))
+app.register_error_handler(413, lambda e: (jsonify(error="That file is too big. The limit is 10 MB."), 413))
 
 
 # ---------------------------------------------------------------- pages
@@ -160,7 +167,7 @@ for code in (400, 403, 404, 429):
 def index():
     if not current_user():
         return redirect("/login")
-    return render_template("index.html")
+    return render_template("index.html", class_groups=syllabus.GROUPS)
 
 
 @app.get("/login")
@@ -187,10 +194,12 @@ def whoami():
             "teachers": [r["name"] for r in rows(
                 "SELECT u.name FROM class_teachers t JOIN users u ON u.id = t.user_id WHERE t.class_id = ? ORDER BY t.id", (cid,))],
             "subjects": subjects,
+            "semester": syllabus.semester_of(u["class_name"]),
+            "syllabus": syllabus.papers_for(u["class_name"]),  # core papers teachers pick from (None: older class)
         }
-        if teacher:  # join codes are only ever shown to teachers
-            c = one("SELECT code, teacher_code FROM classes WHERE id = ?", (cid,))
-            cls.update(code=c["code"], teacher_code=c["teacher_code"])
+        if teacher:  # the join code is only ever shown to teachers
+            cls["code"] = one("SELECT code FROM classes WHERE id = ?", (cid,))["code"]
+            cls["not_signed_in"] = len(_not_signed_in(cid))
     out = {"user": auth.public_user(u), "cls": cls}
     if teacher:
         out["classes"] = rows(
@@ -213,9 +222,8 @@ def list_subjects():
 @app.post("/api/class/subjects")
 @teacher_required
 def add_subjects():
-    names = auth.clean_subjects(body().get("names") or body().get("name") or "")
-    if not names:
-        abort(400, "Type a subject name.")
+    cls_name = one("SELECT name FROM classes WHERE id = ?", (my_class_id(),))["name"]
+    names = auth.papers_from(cls_name, body().get("names") or body().get("name") or "")
     added, taken = auth.add_subjects(my_class_id(), names, me()["id"])
     if not added:
         t = taken[0]
@@ -238,30 +246,258 @@ def delete_subject(sid: int):
     return list_subjects()
 
 
+# ---------------------------------------------------------------- Subjects handled: a teacher's papers in every class
+
+def _handled() -> dict:
+    """Each class the teacher teaches, with their papers there, colleagues' papers, and papers still free."""
+    uid_ = me()["id"]
+    classes = rows(
+        "SELECT c.id, c.name, (SELECT COUNT(*) FROM users s WHERE s.class_id = c.id AND s.role = 'student') AS students "
+        "FROM class_teachers t JOIN classes c ON c.id = t.class_id WHERE t.user_id = ? ORDER BY LOWER(c.name)", (uid_,))
+    posted = {(r["class_id"], r["subject"].lower()): r["n"] for r in rows(
+        "SELECT class_id, subject, COUNT(*) AS n FROM class_tasks WHERE posted_by = ? AND subject <> '' "
+        "GROUP BY class_id, subject", (uid_,))}
+    out, total = [], 0
+    for c in classes:
+        syl = syllabus.papers_for(c["name"])
+        codes = {p["title"].lower(): p["code"] for p in syl or []}
+        subjects = subjects_of(c["id"])
+        mine = [{"id": s["id"], "name": s["name"], "code": codes.get(s["name"].lower(), ""),
+                 "tasks": posted.get((c["id"], s["name"].lower()), 0)} for s in subjects if s["teacher_id"] == uid_]
+        taken = {s["name"].lower() for s in subjects}
+        total += len(mine)
+        out.append({**c, "current": c["id"] == me()["class_id"], "papers": mine,
+                    "others": [{"name": s["name"], "teacher": s["teacher_name"]} for s in subjects if s["teacher_id"] != uid_],
+                    # papers still free to take (None: an older class without a syllabus, where any name can be typed)
+                    "free": None if syl is None else [p for p in syl if p["title"].lower() not in taken]})
+    return {"classes": out, "total": total}
+
+
+@app.get("/api/teacher/subjects")
+@teacher_required
+def handled_subjects():
+    return jsonify(_handled())
+
+
+@app.post("/api/teacher/subjects")
+@teacher_required
+def take_subject():
+    d = body()
+    cid = int(d.get("class_id") or 0)
+    if not auth.is_class_teacher(cid, me()["id"]):
+        abort(403, "You don't teach that class.")
+    cls_name = one("SELECT name FROM classes WHERE id = ?", (cid,))["name"]
+    added, taken = auth.add_subjects(cid, auth.papers_from(cls_name, d.get("names") or ""), me()["id"])
+    if not added:
+        t = taken[0]
+        abort(400, f"You already teach {t['name']} in {cls_name}." if t["mine"]
+              else f"{t['name']} is already taught by {t['teacher'] or 'another teacher'} in {cls_name}.")
+    return jsonify(_handled())
+
+
+@app.delete("/api/teacher/subjects/<int:sid>")
+@teacher_required
+def drop_subject(sid: int):
+    # Past homework, marks and study sessions keep their subject name; it just can't be picked any more.
+    s = one("SELECT class_id, teacher_id FROM class_subjects WHERE id = ?", (sid,))
+    if not s or not auth.is_class_teacher(s["class_id"], me()["id"]):
+        abort(404)
+    if s["teacher_id"] not in (None, me()["id"]):
+        abort(403, "Only the teacher who teaches that paper can remove it.")
+    execute("DELETE FROM class_subjects WHERE id = ?", (sid,))
+    return jsonify(_handled())
+
+
 # ---------------------------------------------------------------- a teacher's classes
 
 @app.post("/api/teacher/classes")
 @teacher_required
 def create_another_class():
     d = body()
-    name = (d.get("name") or "").strip()
-    if not name:
-        abort(400, "Give the class a name.")
-    cls = auth.create_class(name, me()["id"], auth.clean_subjects(d.get("subjects") or ""))
+    name = auth.class_name_from(d.get("name"), me()["id"])
+    cls = auth.create_class(name, me()["id"], auth.papers_from(name, d.get("subjects")))
     return jsonify(id=cls["id"], code=cls["code"]), 201
 
 
-@app.post("/api/teacher/classes/join")
+# ---------------------------------------------------------------- sign-in slips
+
+def _not_signed_in(cid: int) -> list[dict]:
+    """Students who haven't chosen their own password yet (added by a teacher from a sheet)."""
+    return rows("SELECT id, name, login FROM users WHERE class_id = ? AND role = 'student' AND must_change_password = 1 "
+                "ORDER BY LOWER(name)", (cid,))
+
+
+@app.post("/api/class/students/slips")
 @teacher_required
-def join_colleagues_class():
-    code = (body().get("teacher_code") or "").strip().upper()
-    cls = one("SELECT id, name FROM classes WHERE teacher_code = ?", (code,))
-    if not cls:
-        abort(400, "That teacher code doesn't match any class. Check it with your colleague.")
-    if auth.is_class_teacher(cls["id"], me()["id"]):
-        abort(400, f"You already teach {cls['name']}.")
-    auth.join_class_as_teacher(cls["id"], me()["id"])
-    return jsonify(id=cls["id"], name=cls["name"])
+def sign_in_slips():
+    """A new temporary password for every student who hasn't signed in and chosen their own yet.
+    Earlier slips for those students stop working; students who have signed in are never touched."""
+    from werkzeug.security import generate_password_hash
+
+    cid = my_class_id()
+    waiting = _not_signed_in(cid)
+    slips = [{**s, "password": auth.temporary_password()} for s in waiting]
+    for i in range(0, len(slips), 100):  # one UPDATE per 100 students
+        chunk = slips[i:i + 100]
+        execute("UPDATE users SET password_hash = CASE id " + " ".join(["WHEN ? THEN ?"] * len(chunk))
+                + " END WHERE must_change_password = 1 AND id IN (" + ",".join("?" * len(chunk)) + ")",
+                tuple(v for s in chunk for v in (s["id"], generate_password_hash(s["password"])))
+                + tuple(s["id"] for s in chunk))
+    log_activity("slips", f"{len(slips)} students")
+    return jsonify(slips=[{"name": s["name"], "login": s["login"], "password": s["password"]} for s in slips])
+
+
+# ---------------------------------------------------------------- add students from an Excel / CSV sheet
+
+ROSTER_MAX_ROWS = 500
+_LOGIN_WORDS = {"email", "e-mail", "mail", "id", "usn", "roll", "reg", "registration", "register", "enrollment",
+                "enrolment", "login", "username", "userid"}
+
+
+def _cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():  # 2210 typed as a number comes back as 2210.0
+        v = int(v)
+    return " ".join(str(v).split())
+
+
+def _read_sheet(upload) -> list[list[str]]:
+    """Rows of cell text from an .xlsx or .csv upload."""
+    import csv
+
+    name = (upload.filename or "").lower()
+    data = upload.read(2 * 1024 * 1024 + 1)
+    if len(data) > 2 * 1024 * 1024:
+        abort(400, "That sheet is too big (over 2 MB).")
+    if name.endswith(".xlsx"):
+        from openpyxl import load_workbook
+
+        try:
+            ws = load_workbook(io.BytesIO(data), read_only=True, data_only=True).active
+            return [[_cell(v) for v in row] for row in ws.iter_rows(values_only=True)]
+        except Exception:
+            abort(400, "That Excel file couldn't be read. Save it again as .xlsx and retry.")
+    if name.endswith(".csv"):
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("latin-1")
+        return [[_cell(v) for v in row] for row in csv.reader(io.StringIO(text))]
+    if name.endswith(".xls"):
+        abort(400, "That's the old .xls format. In Excel use File, Save As, Excel Workbook (.xlsx), then upload that.")
+    abort(400, "Upload an Excel sheet (.xlsx) or a CSV file.")
+
+
+def _roster_columns(header: list[str]) -> dict | None:
+    """Find the name / login / password columns from a header row, or None if it isn't one."""
+    cols = {}
+    for i, h in enumerate(header):
+        words = set(h.lower().replace(".", " ").replace("/", " ").replace("_", " ").replace(":", " ").split())
+        if "password" in words:
+            cols.setdefault("password", i)
+        elif words & _LOGIN_WORDS:
+            cols.setdefault("login", i)
+        elif "name" in words:
+            cols.setdefault("name", i)
+    return cols if {"name", "login"} <= cols.keys() else None
+
+
+def _parse_roster(rows_in: list[list[str]], class_id: int) -> list[dict]:
+    # keep the spreadsheet's own row numbers (1-based) so problems point at the right row in Excel
+    numbered = [(i, r) for i, r in enumerate(rows_in, start=1) if any(r)]
+    if not numbered:
+        abort(400, "No students found in that sheet.")
+    cols = _roster_columns(numbered[0][1])
+    if cols:
+        numbered = numbered[1:]
+    else:  # no header: column A is the name, B the email/ID, C an optional password
+        cols = {"name": 0, "login": 1, "password": 2}
+    rows_in = [r for _, r in numbered]
+    if not rows_in:
+        abort(400, "No students found in that sheet.")
+    if len(rows_in) > ROSTER_MAX_ROWS:
+        abort(400, f"That's more than {ROSTER_MAX_ROWS} students. Split the sheet and upload it in parts.")
+    get = lambda r, k: r[cols[k]] if k in cols and cols[k] < len(r) else ""
+    existing = {r["login"]: r for r in rows(
+        "SELECT login, role, class_id FROM users WHERE login IN (" + ",".join("?" * len(rows_in)) + ")",
+        tuple(get(r, "login").lower() for r in rows_in))}
+    seen, out = set(), []
+    for n, r in numbered:
+        name, login, password = get(r, "name")[:80], get(r, "login").lower(), get(r, "password")
+        row = {"row": n, "name": name, "login": login, "has_password": bool(password)}
+        if not name:
+            row.update(status="error", error="Name is missing.")
+        elif not login:
+            row.update(status="error", error="Email or student ID is missing.")
+        elif not 3 <= len(login) <= 80 or " " in login:
+            row.update(status="error", error="Email or student ID must be 3-80 characters with no spaces.")
+        elif password and len(password) < 8:
+            row.update(status="error", error="Password must be at least 8 characters (or leave it blank).")
+        elif login in seen:
+            row.update(status="error", error="Appears twice in this sheet.")
+        elif login in existing:
+            e = existing[login]
+            if e["role"] == "student" and e["class_id"] == class_id:
+                row.update(status="already", error="Already in this class.")
+            else:
+                row.update(status="error", error="Already used by another account.")
+        else:
+            row.update(status="new", password=password)
+        seen.add(login)
+        out.append(row)
+    return out
+
+
+@app.post("/api/class/students/import")
+@teacher_required
+def import_students():
+    """Preview (default) or create (confirm=1) student accounts from an uploaded sheet."""
+    cid = my_class_id()
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        abort(400, "Choose an Excel or CSV file first.")
+    parsed = _parse_roster(_read_sheet(upload), cid)
+    counts = {k: sum(1 for r in parsed if r["status"] == k) for k in ("new", "already", "error")}
+    if request.form.get("confirm") != "1":
+        for r in parsed:
+            r.pop("password", None)
+        return jsonify(preview=True, rows=parsed, counts=counts)
+    created = []
+    for r in parsed:
+        if r["status"] != "new":
+            continue
+        password = r["password"] or auth.temporary_password()
+        auth.create_user(r["name"], r["login"], password, "student", cid, must_change_password=True)
+        created.append({"name": r["name"], "login": r["login"],
+                        # a generated password is shown to the teacher this one time; one from their own sheet they already have
+                        "password": None if r["password"] else password})
+    log_activity("import", f"{len(created)} students")
+    return jsonify(preview=False, created=created, counts=counts, rows=[{k: v for k, v in r.items() if k != "password"} for r in parsed])
+
+
+@app.get("/api/class/students/template")
+@teacher_required
+def students_template():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Students"
+    ws.append(["Name", "Student ID or email", "Password (optional)"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    ws.append(["Chitra Nagaraj", "U03BB24S0001", ""])
+    ws.append(["Deepak Rao", "deepak.rao@example.com", ""])
+    ws.column_dimensions["A"].width = 28
+    ws.column_dimensions["B"].width = 30
+    ws.column_dimensions["C"].width = 22
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="peer-students-template.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 @app.post("/api/teacher/classes/<int:cid>/switch")
@@ -271,6 +507,12 @@ def switch_class(cid: int):
         abort(403, "You don't teach that class.")
     execute("UPDATE users SET class_id = ? WHERE id = ?", (cid, me()["id"]))
     return jsonify(ok=True)
+
+
+@app.get("/api/syllabus")
+def get_syllabus():
+    """The classes and core papers to choose from (Class → Create Class)."""
+    return jsonify(syllabus.as_json())
 
 
 @app.get("/api/status")
@@ -319,7 +561,7 @@ def push_test():
 
 # ---------------------------------------------------------------- profile
 
-PROFILE_FIELDS = ("name", "course", "goals", "learning_style", "daily_study_target", "screen_time_limit")  # subjects come from the class
+PROFILE_FIELDS = ("name", "course", "goals", "learning_style")  # subjects come from the class; the study goal and screen limit are standard
 
 
 @app.get("/api/profile")
@@ -383,14 +625,33 @@ def clear_chat():
 # ---------------------------------------------------------------- tasks: private + class homework
 
 def _with_progress(tasks: list[dict]) -> list[dict]:
+    """Add class progress ("3 of 6 done") and, for assignments, this student's submission and marks."""
     cid = me().get("class_id")
     if not cid:
         return tasks
     prog = analytics.class_progress(cid)
+    items = {r["class_task_id"]: r for r in rows(
+        "SELECT id, class_task_id, max_score FROM assessment_items WHERE class_id = ? AND class_task_id IS NOT NULL", (cid,))}
+    subs = {r["class_task_id"]: r for r in rows(
+        "SELECT id, class_task_id, body, file_name, file_size, submitted_at FROM submissions WHERE user_id = ?", (me()["id"],))}
+    marks = {r["item_id"]: r for r in rows("SELECT item_id, score, remarks FROM marks WHERE user_id = ?", (me()["id"],))}
     for t in tasks:
-        if t["source"] == "class":
-            t["class_done"] = prog["done"].get(t["id"], 0)
-            t["class_size"] = prog["students"]
+        if t["source"] != "class":
+            continue
+        t["class_done"] = prog["done"].get(t["id"], 0)
+        t["class_size"] = prog["students"]
+        item = items.get(t["id"])
+        m = marks.get(item["id"]) if item else None
+        if _is_hand_in(t, item):  # submitted; max_score is None until the teacher sets the marks
+            t["assignment"] = {"item_id": item["id"] if item else None, "max_score": item["max_score"] if item else None}
+            sub = subs.get(t["id"])
+            if sub:
+                sub["late"] = sub["submitted_at"] > t["due_at"]
+                t["submission"] = sub
+        elif item:  # e.g. a test with a mark sheet
+            t["max_score"] = item["max_score"]
+        if m and m["score"] is not None:
+            t["mark"] = m
     return tasks
 
 
@@ -400,21 +661,59 @@ def list_tasks():
     return jsonify(_with_progress(analytics.my_tasks()))
 
 
+HAND_IN_KINDS = ("assignment", "project")  # posted by a teacher: students submit, the teacher marks
+# the mark sheet a task gets in Review and Assign Marks (class events have none)
+TASK_SHEET_KIND = {"assignment": "assignment", "project": "project", "exam": "internal"}
+
+
+def _is_hand_in(t: dict, sheet: dict | None = None) -> bool:
+    """Students submit this: an assignment or project a teacher posted (or one that already has its sheet)."""
+    if t["kind"] not in HAND_IN_KINDS:
+        return False
+    if sheet:
+        return True
+    role = t.get("posted_by_role")
+    if role is None and t.get("posted_by"):
+        role = (one("SELECT role FROM users WHERE id = ?", (t["posted_by"],)) or {}).get("role")
+    return role == "teacher"
+
+
 def _post_class_item(d: dict, kind_default: str) -> int:
     u = me()
     cid = my_class_id()
+    if u["role"] == "teacher" and d.get("class_id"):  # Create Task lists the papers of all the teacher's classes
+        try:
+            cid = int(d["class_id"])
+        except (TypeError, ValueError):
+            abort(400, "Pick one of your classes.")
+        if not auth.is_class_teacher(cid, u["id"]):
+            abort(403, "You don't teach that class.")
     need(d, "title", "due_at")
     title = d["title"].strip()
+    kind = d.get("kind") or kind_default
+    subject = subject_from(d, mine_only=u["role"] == "teacher", class_id=cid)
+    graded = u["role"] == "teacher" and kind in HAND_IN_KINDS  # students hand these in and the teacher marks them
+    if graded and not subject:
+        abort(400, f"Pick the paper this {'project' if kind == 'project' else 'assignment'} is for.")
+    # the mark sheet ("Marks out of") is made later under Review and Assign Marks, unless given now
+    sheet_now = graded and d.get("max_score") not in (None, "")
+    max_score = max_score_from(d) if sheet_now else None
     tid = execute(
         "INSERT INTO class_tasks (class_id, posted_by, title, kind, subject, details, due_at, created_at) "
         "VALUES (?,?,?,?,?,?,?,?) RETURNING id",
-        (cid, u["id"], title, d.get("kind") or kind_default, subject_from(d, mine_only=u["role"] == "teacher"),
-         (d.get("details") or "").strip(), d["due_at"], now()),
+        (cid, u["id"], title, kind, subject, (d.get("details") or "").strip(), d["due_at"], now()),
     )
+    if sheet_now:
+        execute("INSERT INTO assessment_items (class_id, teacher_id, class_task_id, kind, subject, title, max_score, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?)", (cid, u["id"], tid, kind, subject, title, max_score, now()))
     due = datetime.fromisoformat(d["due_at"])
     when = due.strftime("%A %d %b, %H:%M")
-    if u["role"] == "teacher":
-        notifications.notify_class(cid, f"New: {title}", f"From {u['name']}. Due {when}.", "/#planner")
+    if u["role"] == "teacher":  # Peer also shows it, with study material, the next time each student opens it
+        word = encourage.TASK_WORD.get(kind, "task")
+        notifications.notify_class(cid, f"New {word} from {u['name']}",
+                                   f"{title}{f' ({subject})' if subject else ''}, {'due' if kind in HAND_IN_KINDS else 'on'} {when}. "
+                                   + ("Open Peer for study material and help getting started. You've got this." if kind != "event" else ""),
+                                   "/#planner")
     else:
         notifications.notify_class(cid, f"{u['name']} shared: {title}", f"For {when}. It's on your Plan page.",
                                    "/#planner", exclude=u["id"])
@@ -458,17 +757,22 @@ def update_task(key: str):
     if kind == "p":
         if not execute("UPDATE tasks SET done = ? WHERE id = ? AND user_id = ?", (done, tid, me()["id"])):
             abort(404)
-        title = (one("SELECT title FROM tasks WHERE id = ?", (tid,)) or {}).get("title", "")
+        task = one("SELECT title, kind, due_at FROM tasks WHERE id = ?", (tid,))
     else:
-        title = _class_item(tid)["title"]
+        task = _class_item(tid)
+        if _is_hand_in(task, one("SELECT id FROM assessment_items WHERE class_task_id = ?", (tid,))):
+            abort(400, "Submit your work for this instead of ticking it off.")
         execute(
             "INSERT INTO class_task_status (class_task_id, user_id, done, updated_at) VALUES (?,?,?,?) "
             "ON CONFLICT (class_task_id, user_id) DO UPDATE SET done = excluded.done, updated_at = excluded.updated_at",
             (tid, me()["id"], done, now()),
         )
+    message = None
     if done:
-        log_activity("task_done", title)
-    return jsonify(ok=True)
+        log_activity("task_done", task["title"])
+        if me()["role"] == "student":  # praise when it's on time, kind words when it's late
+            message = encourage.done_message(me()["id"], task)
+    return jsonify(ok=True, message=message)
 
 
 @app.delete("/api/tasks/<key>")
@@ -527,13 +831,48 @@ def teacher_homework():
     for r in rows("SELECT s.class_task_id, s.user_id FROM class_task_status s JOIN class_tasks ct ON ct.id = s.class_task_id "
                   "WHERE ct.class_id = ? AND s.done = 1", (cid,)):
         done.setdefault(r["class_task_id"], set()).add(r["user_id"])
+    sheets = {r["class_task_id"]: r for r in rows(
+        "SELECT id, class_task_id, max_score FROM assessment_items WHERE class_id = ? AND class_task_id IS NOT NULL", (cid,))}
+    marked = {r["item_id"]: r["n"] for r in rows(
+        "SELECT m.item_id, COUNT(*) AS n FROM marks m JOIN assessment_items i ON i.id = m.item_id "
+        "WHERE i.class_id = ? AND m.score IS NOT NULL GROUP BY m.item_id", (cid,))}
     for t in items:
         finished = done.get(t["id"], set())
         t["done_names"] = [s["name"] for s in students if s["id"] in finished]
         t["pending_names"] = [s["name"] for s in students if s["id"] not in finished]
         t["mine"] = t["posted_by"] == me()["id"]
         t["can_remove"] = t["mine"] or t["posted_by_role"] in (None, "student")
+        sheet = sheets.get(t["id"])
+        t["hand_in"] = _is_hand_in(t, sheet)  # "done" means submitted
+        t["markable"] = t["mine"] and t["kind"] in TASK_SHEET_KIND
+        if sheet:  # its mark sheet, made under Review and Assign Marks
+            t["assignment"] = {"item_id": sheet["id"], "max_score": sheet["max_score"], "marked": marked.get(sheet["id"], 0)}
     return jsonify(items=items, students=len(students))
+
+
+@app.post("/api/teacher/homework/<int:tid>/sheet")
+@teacher_required
+def task_sheet(tid: int):
+    """Review and Assign Marks: "Marks out of" + Create sheet for a task this teacher posted."""
+    t = one("SELECT * FROM class_tasks WHERE id = ? AND class_id = ?", (tid, my_class_id()))
+    if not t:
+        abort(404)
+    if t["posted_by"] != me()["id"]:
+        abort(403, "Only the teacher who posted this task can make its mark sheet.")
+    if t["kind"] not in TASK_SHEET_KIND:
+        abort(400, "Class events don't have marks.")
+    if one("SELECT id FROM assessment_items WHERE class_task_id = ?", (tid,)):
+        abort(400, "This task already has a mark sheet.")
+    d = body()
+    max_score = max_score_from(d)
+    subject = t["subject"]
+    if not subject:  # a test posted without a paper: choose it now
+        subject = subject_from(d, required=True, mine_only=True)
+        execute("UPDATE class_tasks SET subject = ? WHERE id = ?", (subject, tid))
+    iid = execute("INSERT INTO assessment_items (class_id, teacher_id, class_task_id, kind, subject, title, max_score, created_at) "
+                  "VALUES (?,?,?,?,?,?,?,?) RETURNING id",
+                  (t["class_id"], me()["id"], tid, TASK_SHEET_KIND[t["kind"]], subject, t["title"], max_score, now()))
+    return jsonify(id=iid), 201
 
 
 @app.get("/api/teacher/roster")
@@ -578,21 +917,172 @@ def add_session():
     return jsonify(analytics.focus_stats()), 201
 
 
-@app.post("/api/screen-time")
+# ---------------------------------------------------------------- screen time from the Peer Focus browser extension
+# Students link a browser on the Focus page; the extension (extension/) then sends time on the
+# social media, video and game sites in extension/sites.json. See screentime.py.
+
+def _student_only() -> None:
+    if me()["role"] != "student":
+        abort(403, "Screen time tracking is for students.")
+
+
+@app.get("/api/screen")
 @login_required
-def add_screen_time():
+def screen_summary():
+    _student_only()
+    return jsonify(screentime.summary(me()["id"]))
+
+
+def _away_seconds(d: dict) -> int:
+    try:
+        seconds = int(float(d.get("seconds") or 0))
+    except (TypeError, ValueError):
+        abort(400, "seconds required")
+    if not screentime.AWAY_MIN_SECONDS <= seconds <= screentime.AWAY_MAX_SECONDS:
+        abort(400, "That's not a time away Peer counts.")
+    return seconds
+
+
+@app.post("/api/away")
+@login_required
+def away_returned():
+    """The student came back to Peer after `seconds` on other sites or apps: today's totals, and the note to show."""
+    _student_only()
     d = body()
-    minutes = int(d.get("minutes", -1))
-    if not 0 <= minutes <= 1440:
-        abort(400, "minutes required")
-    day = d.get("day") or (date.today() - timedelta(days=1)).isoformat()
-    execute(
-        "INSERT INTO screen_time (user_id, day, leisure_minutes, created_at) VALUES (?,?,?,?) "
-        "ON CONFLICT (user_id, day) DO UPDATE SET leisure_minutes = excluded.leisure_minutes",
-        (me()["id"], day, minutes, now()),
-    )
-    log_activity("screen_time", day, minutes)
-    return jsonify(analytics.screen_time_stats())
+    seconds = _away_seconds(d)
+    left = d.get("focus_left")
+    left = int(left) if isinstance(left, (int, float)) and 0 < left <= 4 * 3600 else None
+    today = screentime.record_away(me()["id"], seconds, bool(d.get("focus")))
+    return jsonify({**today, "message": screentime.back_message(me()["id"], seconds, bool(d.get("focus")), left, today)})
+
+
+@app.post("/api/away/nudge")
+@login_required
+def away_nudge():
+    """The student has been away from Peer for `seconds`: an encouraging notification to show."""
+    _student_only()
+    d = body()
+    left = d.get("focus_left")
+    left = int(left) if isinstance(left, (int, float)) and 0 < left <= 4 * 3600 else None
+    return jsonify(nudge=screentime.away_nudge(me()["id"], _away_seconds(d), bool(d.get("focus")), left))
+
+
+@app.get("/api/away/leaving")
+@login_required
+def away_leaving():
+    """The heads-up to show the instant the student leaves Peer, fetched ahead of time."""
+    _student_only()
+    return jsonify(screentime.leaving_messages(me()["id"]))
+
+
+@app.post("/api/away/left")
+@login_required
+def away_left():
+    """The page showed the heads-up as the student left: keep a note of it."""
+    _student_only()
+    d = body()
+    screentime.record_leaving(me()["id"], d.get("title") or "", d.get("body") or "")
+    return jsonify(ok=True)
+
+
+@app.post("/api/screen/link-code")
+@login_required
+def screen_link_code():
+    _student_only()
+    return jsonify({**screentime.new_link_code(me()["id"]), "server": request.host_url.rstrip("/")})
+
+
+@app.delete("/api/screen/devices/<int:did>")
+@login_required
+def screen_unlink(did: int):
+    _student_only()
+    if not one("SELECT id FROM ext_devices WHERE id = ? AND user_id = ?", (did, me()["id"])):
+        abort(404)
+    screentime.unlink(did)
+    return jsonify(screentime.summary(me()["id"]))
+
+
+@app.get("/extension.zip")
+@login_required
+def extension_zip():
+    """The extension as a folder to load in Edge or Chrome, already pointing at this Peer."""
+    import json
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(screentime.EXTENSION_DIR.rglob("*")):
+            if f.is_file() and f.name != "config.json":
+                z.write(f, "peer-focus/" + f.relative_to(screentime.EXTENSION_DIR).as_posix())
+        z.writestr("peer-focus/config.json", json.dumps({"server": request.host_url.rstrip("/")}))
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="peer-focus-extension.zip", mimetype="application/zip")
+
+
+# The extension's own endpoints: it signs in with its token (Authorization header), never cookies,
+# so pages on other sites can't act for a student and any origin may call them.
+@app.after_request
+def _extension_cors(resp):
+    if request.path.startswith("/api/ext/"):
+        resp.headers["Access-Control-Allow-Origin"] = "*"
+        resp.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+        resp.headers["Access-Control-Max-Age"] = "86400"
+    return resp
+
+
+def _ext_device() -> dict:
+    h = request.headers.get("Authorization", "")
+    dev = screentime.device_for(h[7:].strip() if h.startswith("Bearer ") else "")
+    if not dev:
+        abort(401, "This browser isn't linked to Peer. Link it again from the Focus page.")
+    return dev
+
+
+@app.post("/api/ext/link")
+def ext_link():
+    addr = request.remote_addr or "?"
+    if auth._throttled(addr):
+        abort(429, "Too many tries. Wait ten minutes and try again.")
+    out = screentime.link(body().get("code"), body().get("browser"))
+    if not out:
+        auth._failures.setdefault(addr, []).append(time.time())
+        abort(400, "That link code isn't right or has run out. Get a new one on the Focus page in Peer.")
+    return jsonify(out)
+
+
+@app.post("/api/ext/usage")
+def ext_usage():
+    dev = _ext_device()
+    d = body()
+    if not screentime.valid_day(d.get("day")):
+        abort(400, "That day is out of range.")
+    sites = d.get("sites")
+    if not isinstance(sites, list) or len(sites) > 200:
+        abort(400, "Send a list of sites.")
+    screentime.record(dev, d["day"], sites)
+    return jsonify(ok=True, minutes=screentime.minutes_on(dev["user_id"], d["day"]),
+                   nudge=screentime.nudge_if_due(dev["user_id"], d["day"]))
+
+
+@app.post("/api/ext/arrive")
+def ext_arrive():
+    """The student just switched to one of the listed sites: a kind heads-up to show (or none, if one
+    went out a few minutes ago)."""
+    dev = _ext_device()
+    d = body()
+    site = str(d.get("site") or "").lower()
+    if site not in screentime.SITES:
+        abort(400, "That isn't one of the listed sites.")
+    day = d.get("day") if screentime.valid_day(d.get("day")) else date.today().isoformat()
+    execute("UPDATE ext_devices SET last_seen_at = ? WHERE id = ?", (now(), dev["id"]))
+    return jsonify(nudge=screentime.arrival_nudge(dev["user_id"], site, day))
+
+
+@app.post("/api/ext/unlink")
+def ext_unlink():
+    screentime.unlink(_ext_device()["id"])
+    return jsonify(ok=True)
 
 
 # ---------------------------------------------------------------- progress
@@ -600,29 +1090,414 @@ def add_screen_time():
 @app.get("/api/assessments")
 @login_required
 def list_assessments():
-    return jsonify(rows("SELECT * FROM assessments WHERE user_id = ? ORDER BY taken_at DESC", (me()["id"],)))
+    """The student's marks, newest first. All marks are entered by teachers."""
+    out = analytics.my_marks()[::-1]
+    for m in out:
+        m["kind_label"] = analytics.KIND_LABEL.get(m["kind"], m["kind"])
+    return jsonify(out)
 
 
-@app.post("/api/assessments")
+# ---------------------------------------------------------------- assignment submissions
+
+ALLOWED_UPLOADS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".heic", ".doc", ".docx", ".ppt", ".pptx", ".xls",
+                   ".xlsx", ".txt", ".c", ".cpp", ".h", ".py", ".java", ".zip"}
+MAX_UPLOAD = 10 * 1024 * 1024
+
+
+@app.post("/api/tasks/<key>/submit")
 @login_required
-def add_assessment():
+def submit_assignment(key: str):
+    kind, tid = _parse_key(key)
+    if kind != "c":
+        abort(404)
+    if me()["role"] != "student":
+        abort(403, "Only students submit assignments.")
+    t = _class_item(tid)
+    item = one("SELECT id FROM assessment_items WHERE class_task_id = ?", (tid,))
+    if not _is_hand_in(t, item):
+        abort(400, "This isn't something you submit.")
+    marked = item and one("SELECT score FROM marks WHERE item_id = ? AND user_id = ?", (item["id"], me()["id"]))
+    if marked and marked["score"] is not None:
+        abort(400, "Your teacher has already marked this, so it can't be changed. Talk to them if something's wrong.")
+
+    text = (request.form.get("body") or "").strip()[:20000]
+    upload = request.files.get("file")
+    existing = one("SELECT id, file_name FROM submissions WHERE class_task_id = ? AND user_id = ?", (tid, me()["id"]))
+    file_fields = None
+    if upload and upload.filename:
+        name = os.path.basename(upload.filename.replace("\\", "/"))[:120] or "file"
+        if os.path.splitext(name)[1].lower() not in ALLOWED_UPLOADS:
+            abort(400, "That type of file can't be uploaded. Use PDF, Word, PowerPoint, Excel, an image, a text or code file, or ZIP.")
+        data = upload.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            abort(400, "That file is too big. The limit is 10 MB.")
+        if not data:
+            abort(400, "That file is empty.")
+        file_fields = (name, upload.mimetype or "application/octet-stream", len(data), data)
+    if not text and not file_fields and not (existing and existing["file_name"]):
+        abort(400, "Write your answer or attach a file.")
+
+    when = now()
+    if existing:
+        if file_fields:
+            execute("UPDATE submissions SET body = ?, file_name = ?, file_type = ?, file_size = ?, file_data = ?, submitted_at = ? WHERE id = ?",
+                    (text, *file_fields, when, existing["id"]))
+        else:
+            execute("UPDATE submissions SET body = ?, submitted_at = ? WHERE id = ?", (text, when, existing["id"]))
+    else:
+        name, ftype, size, data = file_fields or (None, None, 0, None)
+        execute("INSERT INTO submissions (class_task_id, user_id, body, file_name, file_type, file_size, file_data, submitted_at) "
+                "VALUES (?,?,?,?,?,?,?,?)", (tid, me()["id"], text, name, ftype, size, data, when))
+    execute("INSERT INTO class_task_status (class_task_id, user_id, done, updated_at) VALUES (?,?,1,?) "
+            "ON CONFLICT (class_task_id, user_id) DO UPDATE SET done = 1, updated_at = excluded.updated_at", (tid, me()["id"], when))
+    log_activity("submit", t["title"][:80])
+    return jsonify(submitted_at=when, late=when > t["due_at"], resubmitted=bool(existing),
+                   message=encourage.handin_message(me()["id"], t, when, bool(existing)))
+
+
+@app.get("/api/submissions/<int:sid>/file")
+@login_required
+def submission_file(sid: int):
+    """Download a submitted file: for the student who sent it and the teachers of that class."""
+    sub = one("SELECT s.user_id, s.file_name, s.file_data, ct.class_id FROM submissions s "
+              "JOIN class_tasks ct ON ct.id = s.class_task_id WHERE s.id = ?", (sid,))
+    u = me()
+    allowed = sub and sub["file_name"] and (
+        sub["user_id"] == u["id"] or (u["role"] == "teacher" and auth.is_class_teacher(sub["class_id"], u["id"])))
+    if not allowed:
+        abort(404)
+    # always a download, never shown inline, so an uploaded web page can't run in the app
+    resp = send_file(io.BytesIO(bytes(sub["file_data"])), mimetype="application/octet-stream",
+                     as_attachment=True, download_name=sub["file_name"])
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+# ---------------------------------------------------------------- teacher mark sheets
+# Tasks get theirs under Review and Assign Marks ("Marks out of" + Create sheet); internal assessment and
+# seminar sheets not tied to a task are made here too.
+
+SHEET_KINDS = ("internal", "seminar")   # typed in directly; assignments and projects are submitted, then marked
+
+
+def max_score_from(d: dict, default: float | None = None) -> float:
+    try:
+        value = float(d.get("max_score") if d.get("max_score") not in (None, "") else default)
+    except (TypeError, ValueError):
+        abort(400, "Maximum marks must be a number.")
+    if not 0 < value <= 1000:
+        abort(400, "Maximum marks must be between 1 and 1000.")
+    return value
+
+
+def _sheet(iid: int, edit: bool = False) -> dict:
+    it = one("SELECT i.*, u.name AS teacher_name FROM assessment_items i LEFT JOIN users u ON u.id = i.teacher_id "
+             "WHERE i.id = ? AND i.class_id = ?", (iid, my_class_id()))
+    if not it:
+        abort(404)
+    it["mine"] = it["teacher_id"] == me()["id"]
+    if edit and not it["mine"]:
+        abort(403, f"Only {it['teacher_name'] or 'the teacher who made it'} can change these marks.")
+    return it
+
+
+@app.get("/api/teacher/markbook")
+@teacher_required
+def markbook():
+    cid = my_class_id()
+    items = rows(
+        "SELECT i.*, u.name AS teacher_name, "
+        "(SELECT COUNT(*) FROM marks m WHERE m.item_id = i.id AND m.score IS NOT NULL) AS marked, "
+        "(SELECT AVG(m.score) FROM marks m WHERE m.item_id = i.id AND m.score IS NOT NULL) AS average, "
+        "(SELECT COUNT(*) FROM submissions s WHERE i.class_task_id IS NOT NULL AND s.class_task_id = i.class_task_id) AS submitted "
+        "FROM assessment_items i LEFT JOIN users u ON u.id = i.teacher_id WHERE i.class_id = ? "
+        "ORDER BY i.created_at DESC, i.id DESC", (cid,))
+    for it in items:
+        it["mine"] = it["teacher_id"] == me()["id"]
+        it["kind_label"] = analytics.KIND_LABEL[it["kind"]]
+        it["average"] = round(float(it["average"]), 1) if it["average"] is not None else None
+    students = one("SELECT COUNT(*) AS c FROM users WHERE class_id = ? AND role = 'student'", (cid,))["c"]
+    return jsonify(items=items, students=students)
+
+
+@app.post("/api/teacher/markbook")
+@teacher_required
+def create_sheet():
     d = body()
-    need(d, "score")
-    subject = subject_from(d, required=True)
-    score, max_score = float(d["score"]), float(d.get("max_score") or 100)
-    if max_score <= 0 or score < 0 or score > max_score:
-        abort(400, "The mark has to be between 0 and the maximum.")
-    execute("INSERT INTO assessments (user_id, subject, title, score, max_score, taken_at) VALUES (?,?,?,?,?,?)",
-            (me()["id"], subject, d.get("title", "").strip(), score, max_score, d.get("taken_at") or now()))
-    log_activity("assessment", subject, 100 * score / max_score)
-    return jsonify(ok=True), 201
+    kind = d.get("kind")
+    if kind not in SHEET_KINDS:
+        abort(400, "Choose internal assessment or seminar. Post projects on the Homework page so students can submit them.")
+    subject = subject_from(d, required=True, mine_only=True)
+    title = (d.get("title") or "").strip()[:120]
+    if not title:
+        abort(400, "Give the mark sheet a title, e.g. 'Internal test 1'.")
+    iid = execute("INSERT INTO assessment_items (class_id, teacher_id, kind, subject, title, max_score, created_at) "
+                  "VALUES (?,?,?,?,?,?,?) RETURNING id",
+                  (my_class_id(), me()["id"], kind, subject, title, max_score_from(d), now()))
+    return jsonify(id=iid), 201
 
 
-@app.delete("/api/assessments/<int:aid>")
-@login_required
-def delete_assessment(aid: int):
-    execute("DELETE FROM assessments WHERE id = ? AND user_id = ?", (aid, me()["id"]))
+@app.get("/api/teacher/markbook/<int:iid>")
+@teacher_required
+def get_sheet(iid: int):
+    it = _sheet(iid)
+    it["kind_label"] = analytics.KIND_LABEL[it["kind"]]
+    students = rows("SELECT id, name FROM users WHERE class_id = ? AND role = 'student' ORDER BY LOWER(name)", (it["class_id"],))
+    marks = {r["user_id"]: r for r in rows("SELECT user_id, score, remarks FROM marks WHERE item_id = ?", (iid,))}
+    subs, due_at = {}, None
+    if it["class_task_id"]:
+        due_at = one("SELECT due_at FROM class_tasks WHERE id = ?", (it["class_task_id"],))["due_at"]
+        subs = {r["user_id"]: r for r in rows(
+            "SELECT id, user_id, body, file_name, file_size, submitted_at FROM submissions WHERE class_task_id = ?",
+            (it["class_task_id"],))}
+    out = []
+    for st in students:
+        m = marks.get(st["id"], {})
+        sub = subs.get(st["id"])
+        if sub:
+            sub["late"] = sub["submitted_at"] > due_at
+        out.append({"id": st["id"], "name": st["name"], "score": m.get("score"), "remarks": m.get("remarks") or "",
+                    "submission": sub})
+    return jsonify(item=it, due_at=due_at, students=out)
+
+
+@app.put("/api/teacher/markbook/<int:iid>/marks")
+@teacher_required
+def save_marks(iid: int):
+    it = _sheet(iid, edit=True)
+    in_class = {r["id"] for r in rows("SELECT id FROM users WHERE class_id = ? AND role = 'student'", (it["class_id"],))}
+    existing = {r["user_id"]: r for r in rows("SELECT user_id, score, remarks FROM marks WHERE item_id = ?", (iid,))}
+    newly_marked = []
+    for e in body().get("marks") or []:
+        try:
+            sid = int(e.get("user_id"))
+        except (TypeError, ValueError):
+            continue
+        if sid not in in_class:
+            continue
+        raw = e.get("score")
+        score = None
+        if raw not in (None, ""):
+            try:
+                score = float(raw)
+            except (TypeError, ValueError):
+                abort(400, f"\u201c{raw}\u201d isn't a number.")
+            if not 0 <= score <= it["max_score"]:
+                abort(400, f"Marks must be between 0 and {it['max_score']:g}.")
+        remarks = " ".join(str(e.get("remarks") or "").split())[:500]
+        old = existing.get(sid)
+        if score is None and not remarks:
+            if old:
+                execute("DELETE FROM marks WHERE item_id = ? AND user_id = ?", (iid, sid))
+            continue
+        if old and old["score"] == score and (old["remarks"] or "") == remarks:
+            continue
+        execute("INSERT INTO marks (item_id, user_id, score, remarks, updated_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT (item_id, user_id) DO UPDATE SET score = excluded.score, remarks = excluded.remarks, "
+                "updated_at = excluded.updated_at", (iid, sid, score, remarks, now()))
+        if score is not None and (not old or old["score"] != score):
+            newly_marked.append(sid)
+    notifications.notify_users(newly_marked, f"Marks out: {it['title']}",
+                               f"{it['subject']}. Open Peer to see your marks.", "/#progress")
+    return get_sheet(iid)
+
+
+@app.patch("/api/teacher/markbook/<int:iid>")
+@teacher_required
+def edit_sheet(iid: int):
+    it = _sheet(iid, edit=True)
+    d = body()
+    title = (d.get("title") or it["title"]).strip()[:120]
+    max_score = max_score_from(d, it["max_score"])
+    top = one("SELECT MAX(score) AS m FROM marks WHERE item_id = ?", (iid,))["m"]
+    if top is not None and max_score < top:
+        abort(400, f"Someone already has {top:g}. The maximum can't be lower than that.")
+    execute("UPDATE assessment_items SET title = ?, max_score = ? WHERE id = ?", (title, max_score, iid))
+    if it["class_task_id"]:
+        execute("UPDATE class_tasks SET title = ? WHERE id = ?", (title, it["class_task_id"]))
+    return get_sheet(iid)
+
+
+@app.delete("/api/teacher/markbook/<int:iid>")
+@teacher_required
+def delete_sheet(iid: int):
+    it = _sheet(iid, edit=True)
+    if it["class_task_id"]:
+        abort(400, "This sheet belongs to a task. Remove the task under Track Submissions instead.")
+    execute("DELETE FROM assessment_items WHERE id = ?", (iid,))
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- consolidated marks and Excel downloads
+
+def _consolidated(paper: str) -> dict:
+    """Every task's mark sheet in the class (filtered by paper) as columns, every student as a row, with totals.
+    paper: "mine" (this teacher's sheets) or the name of a paper this teacher handles in the class."""
+    cid = my_class_id()
+    cls_name = one("SELECT name FROM classes WHERE id = ?", (cid,))["name"]
+    sheets = rows("SELECT i.id, i.title, i.kind, i.subject, i.max_score, i.teacher_id, i.class_task_id, i.created_at, "
+                  "ct.due_at FROM assessment_items i JOIN class_tasks ct ON ct.id = i.class_task_id WHERE i.class_id = ?", (cid,))
+    if paper == "mine":
+        label, sheets = "My papers", [s for s in sheets if s["teacher_id"] == me()["id"]]
+    else:
+        names = {s["name"].lower(): s["name"] for s in subjects_of(cid) if s["teacher_id"] == me()["id"]}
+        if paper.lower() not in names:
+            abort(400, "Pick one of the papers you handle in this class.")
+        label = names[paper.lower()]
+        sheets = [s for s in sheets if s["subject"].lower() == paper.lower()]
+    sheets.sort(key=lambda s: (s["subject"].lower(), s["due_at"] or s["created_at"], s["id"]))
+    students = rows("SELECT id, name, login FROM users WHERE class_id = ? AND role = 'student' ORDER BY LOWER(name)", (cid,))
+    marks: dict[tuple[int, int], float] = {}
+    if sheets:
+        for r in rows("SELECT item_id, user_id, score FROM marks WHERE score IS NOT NULL AND item_id IN ("
+                      + ",".join("?" * len(sheets)) + ")", tuple(s["id"] for s in sheets)):
+            marks[(r["item_id"], r["user_id"])] = r["score"]
+    out_of = sum(s["max_score"] for s in sheets)
+    out = []
+    for st in students:
+        got = {s["id"]: marks.get((s["id"], st["id"])) for s in sheets}
+        total = sum(v for v in got.values() if v is not None)
+        out.append({"id": st["id"], "name": st["name"], "login": st["login"], "marks": got, "total": total,
+                    "percent": round(100 * total / out_of, 1) if out_of else None})
+    columns = [{"id": s["id"], "title": s["title"], "kind_label": analytics.KIND_LABEL[s["kind"]], "subject": s["subject"],
+                "max_score": s["max_score"], "task": bool(s["class_task_id"])} for s in sheets]
+    return {"class": cls_name, "paper": paper, "label": label, "columns": columns, "students": out, "out_of": out_of}
+
+
+@app.get("/api/teacher/marks/consolidated")
+@teacher_required
+def consolidated_marks():
+    return jsonify(_consolidated(request.args.get("paper") or "mine"))
+
+
+def _xlsx(wb, name: str):
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    safe = "".join(ch for ch in name if ch.isalnum() or ch in " ,()&-").strip() or "marks"
+    return send_file(buf, as_attachment=True, download_name=f"{safe}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def _num(v):
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+@app.get("/api/teacher/marks/consolidated.xlsx")
+@teacher_required
+def consolidated_xlsx():
+    """The consolidated mark sheet as an Excel file: one row per student, one column per task or sheet."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
+    c = _consolidated(request.args.get("paper") or "mine")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Marks"
+    ws.append([f"{c['class']}: consolidated marks"])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([f"Papers: {c['label']} · {len(c['columns'])} mark sheets · downloaded {datetime.now().strftime('%d %b %Y, %H:%M')}"])
+    ws.append([])
+    first = ["Sl No", "Student", "Register no. / email"]
+    ws.append(first + [f"{col['title']}\n{col['kind_label']} · {col['subject']}" for col in c["columns"]] + ["Total", "Out of", "%"])
+    ws.append(["", "", "Marks out of"] + [_num(col["max_score"]) for col in c["columns"]] + ["", _num(c["out_of"]), ""])
+    for row in (4, 5):
+        for cell in ws[row]:
+            cell.font = Font(bold=True)
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for n, st in enumerate(c["students"], start=1):
+        ws.append([n, st["name"], st["login"]] + [_num(st["marks"][col["id"]]) for col in c["columns"]]
+                  + [_num(st["total"]), _num(c["out_of"]), st["percent"]])
+    ws.column_dimensions["A"].width = 7
+    ws.column_dimensions["B"].width = 26
+    ws.column_dimensions["C"].width = 24
+    for i in range(len(c["columns"]) + 3):
+        ws.column_dimensions[get_column_letter(4 + i)].width = 16
+    ws.row_dimensions[4].height = 48
+    ws.freeze_panes = "D6"
+    if not c["students"]:
+        ws.append(["No students in this class yet."])
+    return _xlsx(wb, f"{c['class']} marks ({c['label']})")
+
+
+@app.get("/api/teacher/markbook/<int:iid>.xlsx")
+@teacher_required
+def sheet_xlsx(iid: int):
+    """One mark sheet as an Excel file: each student's submission, marks and remarks."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    data = get_sheet(iid).get_json()
+    it = data["item"]
+    hand_in = bool(it["class_task_id"]) and it["kind"] in HAND_IN_KINDS
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Marks"
+    ws.append([it["title"]])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append([f"{it['kind_label']} · {it['subject']} · marks out of {_num(it['max_score'])}"
+               + (f" · due {data['due_at'][:10]}" if data.get("due_at") else "")])
+    ws.append([])
+    ws.append(["Sl No", "Student"] + (["Submitted"] if hand_in else []) + [f"Marks (out of {_num(it['max_score'])})", "Remarks"])
+    for cell in ws[4]:
+        cell.font = Font(bold=True)
+    for n, st in enumerate(data["students"], start=1):
+        sub = st.get("submission")
+        handed = ([(sub["submitted_at"][:16].replace("T", " ") + (" (late)" if sub.get("late") else "")) if sub else "not submitted"]
+                  if hand_in else [])
+        ws.append([n, st["name"]] + handed + [_num(st["score"]), st["remarks"]])
+    for col, width in zip("ABCDE", (7, 26, 22, 16, 40)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A5"
+    return _xlsx(wb, f"{it['title']} marks")
+
+
+@app.get("/api/tasks/new")
+@login_required
+def new_tasks():
+    """Tasks a teacher has set that this student hasn't been told about in Peer yet (open ones from the
+    last 14 days), each with an encouraging note and study material. Each is told once, on any device."""
+    u = me()
+    cid = my_class_id() if u["role"] == "student" else None
+    if not cid:
+        return jsonify(items=[], more=0)
+    nowiso = now()
+    fresh = rows(
+        "SELECT ct.*, p.name AS teacher FROM class_tasks ct JOIN users p ON p.id = ct.posted_by "
+        "LEFT JOIN class_task_status s ON s.class_task_id = ct.id AND s.user_id = ? "
+        "LEFT JOIN task_alerts a ON a.class_task_id = ct.id AND a.user_id = ? "
+        "WHERE ct.class_id = ? AND p.role = 'teacher' AND a.id IS NULL AND COALESCE(s.done, 0) = 0 "
+        "AND ct.created_at >= ? AND ct.due_at >= ? ORDER BY ct.created_at DESC",
+        (u["id"], u["id"], cid, (datetime.now() - timedelta(days=14)).isoformat(timespec="seconds"), nowiso))
+    # claim each one, so a second tab or device doesn't say it again
+    told = [t for t in fresh if execute("INSERT INTO task_alerts (user_id, class_task_id, created_at) VALUES (?,?,?) "
+                                        "ON CONFLICT (user_id, class_task_id) DO NOTHING RETURNING id", (u["id"], t["id"], nowiso))]
+    items = [encourage.new_task_message(t, t["teacher"], guides.guide_for(t) if t["kind"] != "event" else None) for t in told[:3]]
+    return jsonify(items=items, more=max(0, len(told) - 3))
+
+
+@app.get("/api/tasks/<key>/guide")
+@login_required
+def task_guide(key: str):
+    """Study material for a class task: topics to read up on, and links to free material online."""
+    kind, tid = _parse_key(key)
+    if kind != "c":
+        abort(404)
+    t = _class_item(tid)
+    if t["kind"] == "event":
+        abort(400, "Class events don't need study material.")
+    return jsonify(guides.guide_for(t))
+
+
+@app.get("/api/welcome")
+@login_required
+def welcome():
+    """The motivational note a student sees each time they open Peer, or come back after a long break (?back=seconds)."""
+    if me()["role"] != "student":
+        return jsonify(message=None)
+    back = request.args.get("back", type=int)
+    return jsonify(message=encourage.visit_message(me()["id"], back_seconds=back if back and back > 0 else None))
 
 
 @app.get("/api/dashboard")
@@ -642,6 +1517,7 @@ def dashboard():
             performance=analytics.subject_performance(),
             history=analytics.score_history(),
             tasks=analytics.task_stats(),
+            completed=analytics.completed_tasks(7),
             focus=analytics.focus_stats(7),
             screen_time=analytics.screen_time_stats(7),
             streak=analytics.study_streak(),
@@ -779,58 +1655,66 @@ def facilitate(did: int):
 # ---------------------------------------------------------------- demo class (command line only)
 
 def seed_demo() -> None:
-    """Two demo classes sharing two teachers (each with their own subjects), and nine students
-    with different study patterns."""
+    """BCU SEP BCA I Semester demo (Discrete Structure, Problem Solving Technique, Computer Architecture):
+    two sections sharing two teachers (each with their own papers), and nine students with different study patterns.
+    No homework, projects or mark sheets: teachers create those themselves."""
     from werkzeug.security import generate_password_hash
 
     if one("SELECT id FROM users WHERE login = 'teacher@demo'"):
-        print("The demo class already exists.")
+        print("The demo classes already exist. Run --remove-demo first to rebuild them.")
         return
     password = "demo1234"
     rnd = random.Random(7)
     base = datetime.now()
     ts = lambda d, h=18: (base - timedelta(days=d)).replace(hour=h, minute=rnd.randint(0, 59), second=0).isoformat(timespec="seconds")
 
-    teacher = execute("INSERT INTO users (name, login, password_hash, role, created_at) VALUES (?,?,?,?,?) RETURNING id",
-                      ("Ms Priya Nair", "teacher@demo", generate_password_hash(password), "teacher", ts(30)))
-    physics_teacher = execute("INSERT INTO users (name, login, password_hash, role, created_at) VALUES (?,?,?,?,?) RETURNING id",
-                              ("Mr Arun Rao", "physics@demo", generate_password_hash(password), "teacher", ts(30)))
-    cls = auth.create_class("CS Year 1, Section A (demo)", teacher, ["Mathematics", "Programming"])
-    cid = cls["id"]
-    auth.join_class_as_teacher(cid, physics_teacher)
-    auth.add_subjects(cid, ["Physics", "English"], physics_teacher)
-    cls_b = auth.create_class("CS Year 1, Section B (demo)", teacher, ["Mathematics"])
-    auth.join_class_as_teacher(cls_b["id"], physics_teacher)
-    auth.add_subjects(cls_b["id"], ["Physics"], physics_teacher)
-    for t in (teacher, physics_teacher):  # both start out looking at Section A
-        execute("UPDATE users SET class_id = ? WHERE id = ?", (cid, t))
-    poster = {"Mathematics": teacher, "Programming": teacher, "Physics": physics_teacher, "English": physics_teacher}
+    def new_teacher(name, login):
+        return execute("INSERT INTO users (name, login, password_hash, role, created_at) VALUES (?,?,?,?,?) RETURNING id",
+                       (name, login, generate_password_hash(password), "teacher", ts(30)))
 
-    # name, login, (study days pattern, minutes), marks per subject, screen time
+    # who teaches which Semester I paper (names exactly as in the BCU SEP 2024 syllabus)
+    nair = new_teacher("Ms Priya Nair", "teacher@demo")
+    rao = new_teacher("Mr Arun Rao", "arun@demo")
+    papers = {
+        nair: ["Discrete Structure", "Problem Solving Technique"],
+        rao: ["Computer Architecture"],
+    }
+
+    def make_section(name):
+        cls = auth.create_class(name, nair, papers[nair])
+        for t in (rao,):
+            auth.join_class_as_teacher(cls["id"], t)
+            auth.add_subjects(cls["id"], papers[t], t)
+        return cls
+
+    cls = make_section("I Semester BCA, Section A (demo)")
+    cls_b = make_section("I Semester BCA, Section B (demo)")
+    cid = cls["id"]
+    for t in (nair, rao):  # both start out looking at Section A
+        execute("UPDATE users SET class_id = ? WHERE id = ?", (cid, t))
+
+    DS, PST, CA = "Discrete Structure", "Problem Solving Technique", "Computer Architecture"
+    # name, login, study pattern, leisure screen time
     students = [
-        ("Aisha Khan", "aisha@demo", "slipping", {"Mathematics": [70, 61, 52, 44], "Physics": [68, 70, 74, 77]}, 200),
-        ("Rahul Verma", "rahul@demo", "steady", {"Mathematics": [78, 81, 84, 86], "Physics": [72, 75, 74, 79]}, 110),
-        ("Meera Iyer", "meera@demo", "strong", {"Mathematics": [88, 91, 90, 94], "Physics": [85, 87, 92, 90]}, 90),
-        ("Arjun Das", "arjun@demo", "gone_quiet", {"Mathematics": [60, 55, 48, 41], "Physics": [58, 52, 50, 45]}, 260),
-        ("Sara Thomas", "sara@demo", "steady", {"Mathematics": [65, 70, 72, 75], "Physics": [62, 66, 70, 71]}, 140),
-        ("Kabir Singh", "kabir@demo", "new", {}, 0),
-        ("Nikhil Joshi", "nikhil@demo", "steady", {"Mathematics": [74, 77, 80, 82], "Physics": [70, 73, 71, 76]}, 120),
-        ("Fatima Shaikh", "fatima@demo", "slipping", {"Mathematics": [66, 60, 55, 49], "Physics": [72, 68, 63, 58]}, 210),
-        ("Dev Patel", "dev@demo", "strong", {"Mathematics": [84, 88, 87, 91], "Physics": [80, 83, 86, 88]}, 100),
+        ("Aisha Khan", "aisha@demo", "slipping", 200),
+        ("Rahul Verma", "rahul@demo", "steady", 110),
+        ("Meera Iyer", "meera@demo", "strong", 90),
+        ("Arjun Das", "arjun@demo", "gone_quiet", 260),
+        ("Sara Thomas", "sara@demo", "steady", 140),
+        ("Kabir Singh", "kabir@demo", "new", 0),
+        ("Nikhil Joshi", "nikhil@demo", "steady", 120),
+        ("Fatima Shaikh", "fatima@demo", "slipping", 210),
+        ("Dev Patel", "dev@demo", "strong", 100),
     ]
     section_b = {"nikhil@demo", "fatima@demo", "dev@demo"}
     ids = {}
-    for name, login, pattern, marks, screen in students:
-        u = execute("INSERT INTO users (name, login, password_hash, role, class_id, subjects, learning_style, "
-                    "daily_study_target, screen_time_limit, created_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+    for name, login, pattern, screen in students:
+        u = execute("INSERT INTO users (name, login, password_hash, role, class_id, subjects, course, learning_style, "
+                    "daily_study_target, screen_time_limit, created_at, last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
                     (name, login, generate_password_hash(password), "student", cls_b["id"] if login in section_b else cid, "",
-                     rnd.choice(["practice", "visual", "reading"]), 120, 150,
+                     "BCA, I Semester (Bengaluru City University)", rnd.choice(["practice", "visual", "reading"]), 120, 150,
                      ts(1 if pattern == "new" else 25), None if pattern == "gone_quiet" else ts(0, 17)))
         ids[login] = u
-        for subj, scores in marks.items():
-            for i, s in enumerate(scores):
-                execute("INSERT INTO assessments (user_id, subject, title, score, max_score, taken_at) VALUES (?,?,?,?,?,?)",
-                        (u, subj, f"Quiz {i + 1}", s, 100, ts(26 - i * 7, 10)))
         for day in range(13, -1, -1):
             if pattern == "new" or (pattern == "gone_quiet" and day < 6) or (pattern == "slipping" and day in (1, 2)):
                 continue
@@ -839,51 +1723,22 @@ def seed_demo() -> None:
                 when = ts(day, rnd.randint(16, 21))
                 mins = rnd.choice([25, 25, 50, 30])
                 execute("INSERT INTO study_sessions (user_id, subject, minutes, distractions, created_at) VALUES (?,?,?,?,?)",
-                        (u, rnd.choice(list(marks) or ["Mathematics"]), mins, rnd.randint(0, 3 if pattern != "strong" else 1), when))
+                        (u, rnd.choice([DS, PST, CA]), mins, rnd.randint(0, 3 if pattern != "strong" else 1), when))
                 execute("INSERT INTO activity (user_id, kind, detail, value, created_at) VALUES (?, 'study', '', ?, ?)", (u, mins, when))
             if screen:
                 execute("INSERT INTO screen_time (user_id, day, leisure_minutes, created_at) VALUES (?,?,?,?)",
                         (u, (base - timedelta(days=day)).date().isoformat(), screen + rnd.randint(-40, 40), ts(day)))
 
-    homework = [
-        ("Calculus problem set 4", "assignment", "Mathematics", 1, "Questions 1-12 from chapter 4. Show your working."),
-        ("Physics lab report: pendulum", "assignment", "Physics", 3, "Use the data from Tuesday's lab. Max 4 pages."),
-        ("Mid-term: Mathematics", "exam", "Mathematics", 6, "Chapters 1-5. Calculators allowed."),
-        ("Reading: Newton's laws summary", "assignment", "Physics", -1, "One page in your own words."),
-    ]
-    hw_ids = []
-    for title, kind, subj, days, details in homework:
-        due = (base + timedelta(days=days)).replace(hour=17, minute=0, second=0).isoformat(timespec="seconds")
-        hw_ids.append(execute("INSERT INTO class_tasks (class_id, posted_by, title, kind, subject, details, due_at, created_at) "
-                              "VALUES (?,?,?,?,?,?,?,?) RETURNING id", (cid, poster[subj], title, kind, subj, details, due, ts(5, 9))))
-    for title, kind, subj, days, details in [
-        ("Algebra worksheet 2", "assignment", "Mathematics", 2, "Both sides of the sheet."),
-        ("Optics lab write-up", "assignment", "Physics", 4, "Ray diagrams for all three set-ups."),
-    ]:
-        due = (base + timedelta(days=days)).replace(hour=17, minute=0, second=0).isoformat(timespec="seconds")
-        execute("INSERT INTO class_tasks (class_id, posted_by, title, kind, subject, details, due_at, created_at) "
-                "VALUES (?,?,?,?,?,?,?,?)", (cls_b["id"], poster[subj], title, kind, subj, details, due, ts(4, 9)))
-    # who has finished what
-    for login, done in {"rahul@demo": [0, 3], "meera@demo": [0, 1, 3], "sara@demo": [3], "aisha@demo": []}.items():
-        for i in done:
-            execute("INSERT INTO class_task_status (class_task_id, user_id, done, updated_at) VALUES (?,?,1,?)",
-                    (hw_ids[i], ids[login], ts(1)))
-    # a student-shared revision session
-    due = (base + timedelta(days=4)).replace(hour=16, minute=0, second=0).isoformat(timespec="seconds")
-    execute("INSERT INTO class_tasks (class_id, posted_by, title, kind, subject, details, due_at, created_at) VALUES (?,?,?,?,?,?,?,?)",
-            (cid, ids["meera@demo"], "Group revision for the maths mid-term", "event", "Mathematics",
-             "Library, room 2. Bring past papers.", due, ts(1)))
-
     did = execute("INSERT INTO discussions (class_id, created_by, topic, subject, created_at) VALUES (?,?,?,?,?) RETURNING id",
-                  (cid, ids["rahul@demo"], "Why does the derivative of x² equal 2x?", "Mathematics", ts(2)))
+                  (cid, ids["rahul@demo"], "How do I prove a relation is an equivalence relation?", DS, ts(2)))
     execute("INSERT INTO posts (discussion_id, user_id, author, content, created_at) VALUES (?,?,?,?,?)",
-            (did, ids["rahul@demo"], "Rahul Verma", "I memorised the power rule but I don't get *why* it works.", ts(2, 19)))
+            (did, ids["rahul@demo"], "Rahul Verma", "I know the three properties but I get stuck writing the proof for *transitive*.", ts(2, 19)))
     execute("INSERT INTO posts (discussion_id, user_id, author, content, created_at) VALUES (?,?,?,?,?)",
-            (did, ids["meera@demo"], "Meera Iyer", "Try ((x+h)² − x²)/h and let h go to 0. The 2x falls out.", ts(1, 20)))
+            (did, ids["meera@demo"], "Meera Iyer", "Start with “assume (a,b) and (b,c) are in R”, then show (a,c) is in R using the rule that defines R.", ts(1, 20)))
 
     print(f"Demo classes created: {cls['name']} (code {cls['code']}), {cls_b['name']} (code {cls_b['code']})")
-    print(f"  Teacher: teacher@demo / {password}   (Ms Priya Nair: Mathematics, Programming)")
-    print(f"  Teacher: physics@demo / {password}   (Mr Arun Rao: Physics, English)")
+    print(f"  Teacher: teacher@demo / {password}   (Ms Priya Nair: {', '.join(papers[nair])})")
+    print(f"  Teacher: arun@demo / {password}      (Mr Arun Rao: {', '.join(papers[rao])})")
     for name, login, *_ in students:
         print(f"  Student: {login} / {password}   ({name}, Section {'B' if login in section_b else 'A'})")
 

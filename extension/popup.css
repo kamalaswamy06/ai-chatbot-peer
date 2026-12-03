@@ -1,0 +1,29 @@
+/* Black and white, like Peer itself. */
+:root { color-scheme: light dark; --label: #000; --label-2: #555; --sep: #e2e2e2; --bg: #fff; --fill: #f3f3f3; }
+@media (prefers-color-scheme: dark) { :root { --label: #fff; --label-2: #aaa; --sep: #333; --bg: #121212; --fill: #1e1e1e; } }
+* { box-sizing: border-box; }
+body { width: 320px; margin: 0; padding: 16px; font: 14px/1.45 -apple-system, "Segoe UI", Inter, Arial, sans-serif; color: var(--label); background: var(--bg); }
+header { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+header img { border-radius: 7px; }
+h1 { font-size: 16px; margin: 0; letter-spacing: -0.01em; }
+p { margin: 0 0 10px; }
+.muted { color: var(--label-2); font-size: 12.5px; margin: 0; }
+form, label { display: flex; flex-direction: column; gap: 4px; }
+form { gap: 10px; }
+label { font-size: 12.5px; color: var(--label-2); }
+input:not([type=checkbox]) { font: inherit; color: var(--label); background: var(--bg); padding: 8px 10px; border: 1px solid var(--sep); border-radius: 10px; }
+button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 980px; border: 1.25px solid var(--label); background: transparent; color: var(--label); cursor: pointer; }
+button.primary { background: var(--label); color: var(--bg); }
+button:active { transform: scale(0.97); }
+button:disabled { opacity: .5; }
+.today { margin: 4px 0 8px; }
+.big { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.sites { list-style: none; margin: 0 0 12px; padding: 0; border-top: 1px solid var(--sep); }
+.sites li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--sep); }
+.sites b { font-variant-numeric: tabular-nums; font-weight: 600; }
+label.switch { flex-direction: row; align-items: center; gap: 8px; color: var(--label); font-size: 13.5px; margin-bottom: 12px; }
+.row { display: flex; gap: 8px; }
+.error { color: var(--label); background: var(--fill); padding: 8px 10px; border-radius: 10px; font-size: 13px; margin-top: 10px; }
+details { margin-top: 14px; border-top: 1px solid var(--sep); padding-top: 10px; }
+summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
+[hidden] { display: none !important; }

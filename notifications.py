@@ -108,6 +108,12 @@ def _send_once(key: str, user_id: int, title: str, body: str, url: str = "/") ->
         send([user_id], title, body, url)
 
 
+def notify_users(user_ids: list[int], title: str, body: str, url: str = "/") -> None:
+    """Notify particular students (e.g. their marks are out) without making the request wait."""
+    if server_enabled() and user_ids:
+        threading.Thread(target=send, args=(list(user_ids), title, body, url), daemon=True).start()
+
+
 def notify_class(class_id: int, title: str, body: str, url: str = "/#planner", exclude: int | None = None) -> None:
     """Tell everyone in the class (e.g. new homework). Runs in the background so posting stays instant."""
     if not server_enabled():

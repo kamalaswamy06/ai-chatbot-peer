@@ -1,0 +1,74 @@
+{
+  "manifest_version": 3,
+  "name": "Peer Focus",
+  "version": "1.2.0",
+  "description": "Counts your time on social media, video and game sites for Peer, your study assistant, and nudges you back to your work. It can't see any other site.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "idle",
+    "notifications"
+  ],
+  "host_permissions": [
+    "*://*.1v1.lol/*",
+    "*://*.addictinggames.com/*",
+    "*://*.agar.io/*",
+    "*://*.armorgames.com/*",
+    "*://*.chess.com/*",
+    "*://*.coolmathgames.com/*",
+    "*://*.crazygames.com/*",
+    "*://*.epicgames.com/*",
+    "*://*.facebook.com/*",
+    "*://*.friv.com/*",
+    "*://*.gamepix.com/*",
+    "*://*.hotstar.com/*",
+    "*://*.instagram.com/*",
+    "*://*.itch.io/*",
+    "*://*.kizi.com/*",
+    "*://*.kongregate.com/*",
+    "*://*.krunker.io/*",
+    "*://*.lichess.org/*",
+    "*://*.linkedin.com/*",
+    "*://*.miniclip.com/*",
+    "*://*.mpl.live/*",
+    "*://*.netflix.com/*",
+    "*://*.now.gg/*",
+    "*://*.pinterest.com/*",
+    "*://*.poki.com/*",
+    "*://*.primevideo.com/*",
+    "*://*.reddit.com/*",
+    "*://*.roblox.com/*",
+    "*://*.sharechat.com/*",
+    "*://*.silvergames.com/*",
+    "*://*.slither.io/*",
+    "*://*.snapchat.com/*",
+    "*://*.steamcommunity.com/*",
+    "*://*.steampowered.com/*",
+    "*://*.threads.net/*",
+    "*://*.twitch.tv/*",
+    "*://*.twitter.com/*",
+    "*://*.winzogames.com/*",
+    "*://*.x.com/*",
+    "*://*.y8.com/*",
+    "*://*.youtube.com/*",
+    "*://*.zupee.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Peer Focus",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

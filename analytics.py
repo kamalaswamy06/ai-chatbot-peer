@@ -96,6 +96,26 @@ def task_stats() -> dict:
     }
 
 
+def completed_tasks(days: int = 7) -> list[dict]:
+    """Tasks the student finished (ticked off or submitted) in the last `days` days, newest first, each once.
+    When comes from the activity log; a task that has been un-ticked since doesn't count."""
+    done = {}
+    for t in my_tasks():
+        if t["done"] and t["kind"] != "event":
+            done.setdefault(t["title"], t)
+            done.setdefault(t["title"][:80], t)  # submissions log the first 80 characters
+    out, seen = [], set()
+    for a in rows("SELECT kind, detail, created_at FROM activity WHERE user_id = ? AND kind IN ('task_done', 'submit') "
+                  "AND created_at >= ? ORDER BY created_at DESC", (uid(), _since(days))):
+        t = done.get(a["detail"])
+        if not t or t["key"] in seen:
+            continue
+        seen.add(t["key"])
+        out.append({"title": t["title"], "subject": t.get("subject") or "", "kind": t["kind"], "done_at": a["created_at"],
+                    "submitted": a["kind"] == "submit", "on_time": a["created_at"] <= t["due_at"]})
+    return out
+
+
 # ---------------------------------------------------------------- monitoring
 
 def activity_summary(days: int = 7) -> dict:
@@ -138,8 +158,23 @@ def activity_summary(days: int = 7) -> dict:
 
 # ---------------------------------------------------------------- progress
 
+KIND_LABEL = {"assignment": "Assignment", "internal": "Internal assessment", "seminar": "Seminar", "project": "Project"}
+
+
+def my_marks() -> list[dict]:
+    """The learner's marks, all entered by teachers: assignments, internal assessment, seminar, project.
+    Oldest first. Sheets where the teacher left this student blank (absent / not marked) are skipped."""
+    return rows(
+        "SELECT m.score, m.remarks, m.updated_at, i.id AS item_id, i.kind, i.subject, i.title, i.max_score, "
+        "i.created_at AS taken_at, u.name AS teacher_name "
+        "FROM marks m JOIN assessment_items i ON i.id = m.item_id LEFT JOIN users u ON u.id = i.teacher_id "
+        "WHERE m.user_id = ? AND m.score IS NOT NULL ORDER BY i.created_at, i.id",
+        (uid(),),
+    )
+
+
 def subject_performance() -> list[dict]:
-    data = rows("SELECT subject, score, max_score, taken_at FROM assessments WHERE user_id = ? ORDER BY taken_at", (uid(),))
+    data = my_marks()
     subjects: dict[str, list[float]] = {}
     for a in data:
         pct = 100 * a["score"] / a["max_score"] if a["max_score"] else 0
@@ -165,8 +200,9 @@ def score_history() -> list[dict]:
             "title": a["title"],
             "pct": round(100 * a["score"] / a["max_score"], 1) if a["max_score"] else 0,
             "taken_at": a["taken_at"],
+            "kind": a["kind"],
         }
-        for a in rows("SELECT * FROM assessments WHERE user_id = ? ORDER BY taken_at", (uid(),))
+        for a in my_marks()
     ]
 
 
@@ -186,11 +222,19 @@ def focus_stats(days: int = 7) -> dict:
 
 
 def screen_time_stats(days: int = 7) -> dict:
+    """Leisure screen time per day: the time Peer saw them away on other sites or apps while it was open,
+    what the optional Peer Focus browser extension counted, or minutes logged by hand before that question
+    was removed, whichever is largest (they overlap, so they aren't added)."""
     limit = profile().get("screen_time_limit") or 180
-    data = rows(
-        "SELECT day, leisure_minutes FROM screen_time WHERE user_id = ? AND day >= ? ORDER BY day",
-        (uid(), (date.today() - timedelta(days=days - 1)).isoformat()),
-    )
+    since = (date.today() - timedelta(days=days - 1)).isoformat()
+    manual = {r["day"]: r["leisure_minutes"] for r in rows(
+        "SELECT day, leisure_minutes FROM screen_time WHERE user_id = ? AND day >= ?", (uid(), since))}
+    auto = {r["day"]: round(int(r["s"]) / 60) for r in rows(
+        "SELECT day, SUM(seconds) AS s FROM site_time WHERE user_id = ? AND day >= ? GROUP BY day", (uid(), since))}
+    away = {r["day"]: round(int(r["s"]) / 60) for r in rows(  # time away from Peer while it was open
+        "SELECT day, SUM(seconds) AS s FROM away_time WHERE user_id = ? AND day >= ? GROUP BY day", (uid(), since))}
+    data = [{"day": d, "leisure_minutes": max(manual.get(d) or 0, auto.get(d) or 0, away.get(d) or 0)}
+            for d in sorted(set(manual) | set(auto) | set(away))]
     over = [d for d in data if d["leisure_minutes"] > limit]
     avg = round(sum(d["leisure_minutes"] for d in data) / len(data)) if data else None
     return {"limit": limit, "days": data, "days_over_limit": len(over), "average": avg}
@@ -319,7 +363,7 @@ def adaptive_interventions(risk: dict | None = None) -> list[dict]:
     out = []
     for f in sorted(risk["factors"], key=lambda f: -f["weight"]):
         title, text, target = INTERVENTIONS[f["code"]]
-        out.append({"title": title, "text": text, "target": target, "reason": f["label"]})
+        out.append({"title": title, "text": text, "target": target, "reason": f["label"], "code": f["code"], "evidence": f["evidence"]})
     return out
 
 
@@ -368,6 +412,11 @@ def nudges() -> list[dict]:
         out.append({"type": "reminder", "text": text})
     for t in tasks["overdue"][:2]:
         out.append({"type": "reminder", "text": f"{t['title']} is overdue. Twenty minutes on it today would still help."})
+    # work submitted during the last day: praise if on time, kind words if late
+    for s in rows("SELECT ct.title, ct.due_at, s.submitted_at FROM submissions s JOIN class_tasks ct ON ct.id = s.class_task_id "
+                  "WHERE s.user_id = ? AND s.submitted_at >= ? ORDER BY s.submitted_at DESC LIMIT 2", (uid(), _since(1))):
+        out.append({"type": "praise", "text": f"{s['title']} went in on time. Well done." if s["submitted_at"] <= s["due_at"]
+                    else f"{s['title']} is submitted. Finishing it is what counts."})
 
     today_min = one(
         "SELECT COALESCE(SUM(minutes),0) AS m FROM study_sessions WHERE user_id = ? AND substr(created_at,1,10) = ?",
@@ -377,9 +426,9 @@ def nudges() -> list[dict]:
     if today_min == 0:
         out.append({"type": "nudge", "text": "No study logged yet today. Ten minutes is a perfectly good start."})
     elif today_min < target:
-        out.append({"type": "nudge", "text": f"{today_min} of your {target} minutes done. One more session would about do it."})
+        out.append({"type": "nudge", "text": f"{today_min} of today's {target} minutes done. One more session would about do it."})
     else:
-        out.append({"type": "praise", "text": f"You've hit your {target} minutes for today."})
+        out.append({"type": "praise", "text": f"You've done today's {target} minutes."})
 
     streak = study_streak()
     if streak >= 2:

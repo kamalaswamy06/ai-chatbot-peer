@@ -195,13 +195,16 @@ def stream_reply(user_text: str) -> Iterator[str]:
         yield ("\n\n" if produced else "") + offline_reply(user_text)
 
 
-def complete(prompt: str, max_tokens: int = 8000) -> str | None:
-    """One-shot generation for plans/discussion help. None when offline or on error."""
+def complete(prompt: str, max_tokens: int = 8000, context: bool = True) -> str | None:
+    """One-shot generation for plans/discussion help. None when offline or on error.
+    context=False leaves out the learner snapshot (for things shared with the whole class)."""
     global _last_error
     p = provider()
     if p == "offline":
         return None
-    messages = _with_context([{"role": "user", "content": prompt}])
+    messages = [{"role": "user", "content": prompt}]
+    if context:
+        messages = _with_context(messages)
     try:
         text = _groq_complete(messages, max_tokens) if p == "groq" else _claude_complete(messages, max_tokens)
         _last_error = None
@@ -230,7 +233,7 @@ RULES: list[tuple[str, str]] = [
     (r"\b(motivat|lazy|give up|bored|tired)",
      "Motivation tends to turn up after you start, not before, annoyingly. So make a deal with yourself: ten minutes, and you're allowed to stop after that. Most days you won't want to."),
     (r"\b(sleep|screen time|social media|gaming|digital)",
-     "A few things that genuinely help: app time limits, no screens for the last half hour before bed, and checking messages at set times instead of whenever they buzz. If you log your screen time on the Focus page, you'll see whether it's actually changing."),
+     "A few things that genuinely help: app time limits, no screens for the last half hour before bed, and checking messages at set times instead of whenever they buzz. The Focus page shows how long you spend away from Peer each day, so you'll see whether it's actually changing."),
     (r"\b(resource|book|video|material|website|course)",
      "Have a look at the Reading list page. It pulls together free material for the subjects where your marks are lowest, with your preferred kind (videos, reading or practice) first."),
 ]
