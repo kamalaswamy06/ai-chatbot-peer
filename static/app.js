@@ -201,8 +201,8 @@ function showTab(name, sub) {
     $(`.tabs button[data-tab="${name}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce ? "auto" : "smooth" });
   }
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
-  ({ planner: loadTasks, focus: () => { loadDashboard(); loadScreen(); }, progress: loadProgress, discuss: loadDiscussions, resources: loadResources,
-     profile: loadProfile, chat: loadDashboard, class: loadRoster }[name] || (() => {}))();
+  ({ planner: loadTasks, focus: () => { loadDashboard(); loadScreen(); }, progress: loadProgress, discuss: loadDiscussions, resources: () => { loadStudentMaterials(); loadResources(); },
+     profile: loadProfile, chat: () => { loadDashboard(); loadDashMaterials(); }, class: loadRoster, material: loadMaterialTab }[name] || (() => {}))();
   if (SUB_DEFAULT[name]) showSub(name, sub || currentSub[name]);
   else history.replaceState(null, "", `#${name}`);
 }
@@ -227,11 +227,8 @@ async function loadHandled(data) {
           <button class="icon-btn" data-drop="${p.id}" data-name="${esc(p.name)}" data-class="${esc(c.name)}" aria-label="Stop handling ${esc(p.name)}" title="Remove">×</button></li>`).join("")
         || '<li class="empty">No papers of yours in this class yet.</li>'}</ul>
       ${c.others.length ? `<p class="hint handled-others">Also in this class: ${c.others.map((o) => `${esc(o.name)} <span class="muted">(${esc(o.teacher || "no teacher")})</span>`).join(", ")}</p>` : ""}
-      ${c.free === null
-        ? `<form class="inline handled-add" data-class-id="${c.id}"><input name="names" placeholder="Add a paper you teach here" aria-label="New paper for ${esc(c.name)}" required><button class="primary">Add</button></form>`
-        : c.free.length
-          ? `<div class="preset-chips">${c.free.map((p) => `<button class="preset-chip" data-take="${esc(p.title)}" data-class-id="${c.id}" title="${esc(p.code)}">+ ${esc(p.title)}</button>`).join("")}</div>`
-          : '<p class="hint">Every paper of this class has a teacher.</p>'}
+      ${c.suggest.length ? `<div class="preset-chips">${c.suggest.map((p) => `<button class="preset-chip" data-take="${esc(p.title)}" data-class-id="${c.id}" title="${esc(p.code)}">+ ${esc(p.title)}</button>`).join("")}</div>` : ""}
+      <form class="inline handled-add" data-class-id="${c.id}"><input name="names" maxlength="60" placeholder="Add a subject you teach here" aria-label="New subject for ${esc(c.name)}" required><button class="primary">Add</button></form>
     </div>`).join("") || '<div class="panel"><p class="muted" style="margin:0">You have no classes yet. Start one under Class → Create Class.</p></div>';
 }
 
@@ -477,7 +474,10 @@ async function toggleGuide(btn) {
   try {
     const g = await api(`/api/tasks/${key}/guide`);
     box.dataset.loaded = "1";
-    box.innerHTML = `<p class="guide-tip">${esc(g.tip)}</p>
+    const tm = g.teacher_material || [];  // the teacher's own notes for this paper come first
+    box.innerHTML = (tm.length ? `<p class="guide-topics"><span>From your teacher</span></p>
+      <ul class="guide-links">${tm.map((m) => `<li><a href="/api/materials/${m.id}/file" download>${esc(m.label)}</a><span>${esc(m.file_name)}</span></li>`).join("")}</ul>` : "")
+      + `<p class="guide-tip">${esc(g.tip)}</p>
       <p class="guide-topics"><span>Read up on</span> ${g.topics.map(esc).join(" · ")}</p>
       <ul class="guide-links">${g.links.map((l) => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.title)}</a><span>${esc(l.site)}</span></li>`).join("")}</ul>`;
   } catch { box.innerHTML = '<p class="muted">Couldn\'t load the material just now. Try again in a moment.</p>'; }
@@ -1134,6 +1134,140 @@ async function loadResources(subject = "") {
 }
 $("#res-form").addEventListener("submit", (e) => { e.preventDefault(); loadResources(formData(e.target).subject); });
 
+// ------------------------------------------------------------ study material: teachers upload it (Upload Study Material tab), students get
+// it on their dashboard and Reading list, and Peer answers from it. By subject: complete material first, then chapter by chapter.
+const filesWord = (n) => `${n} ${n === 1 ? "file" : "files"}`;
+const isNewMaterial = (iso) => Date.now() - new Date(iso) < 3 * 864e5;
+
+function materialsHTML(list, teacher) {
+  if (!list.length) return `<p class="muted materials-empty">${teacher
+    ? "Nothing uploaded for this class yet."
+    : "Your teachers haven't shared any study material yet. When they do, it shows up here."}</p>`;
+  const groups = new Map();
+  list.forEach((m) => groups.set(m.subject, [...(groups.get(m.subject) || []), m]));
+  return [...groups].map(([subject, items]) => `
+    <div class="material-group"><h3>${esc(subject)}</h3><ul class="material-items">${items.map((m) => `
+      <li>
+        <div class="material-main">
+          <span class="material-title">${esc(m.label)}${!teacher && isNewMaterial(m.created_at) ? ' <span class="badge soon">new</span>' : ""}</span>
+          <span class="material-meta">${esc(m.file_name)} · ${fmtSize(m.file_size)} · ${m.mine ? "you" : esc(m.teacher || "your teacher")}, ${fmtDay(m.created_at)}${
+            teacher ? ` · ${m.readable ? "Peer can use it" : "Peer can't read this file"}` : ""}</span>
+          ${m.note ? `<p class="material-note">${esc(m.note)}</p>` : ""}
+        </div>
+        <div class="material-actions">
+          ${!teacher && m.readable ? `<button class="small" data-ask-material="${m.id}">Ask Peer</button>` : ""}
+          <a class="button-link small" href="/api/materials/${m.id}/file" download aria-label="Download ${esc(`${subject}, ${m.label}`)}">Download</a>
+          ${teacher && m.mine ? `<button class="danger small" data-del-material="${m.id}" data-title="${esc(`${subject}: ${m.label}`)}">Delete</button>` : ""}
+        </div>
+      </li>`).join("")}</ul></div>`).join("");
+}
+
+// students: Reading list (everything) and the dashboard (the newest few); "Ask Peer" starts a chat about it
+let MATERIALS = {};
+async function studentMaterials() {
+  const list = await api("/api/class/materials");
+  MATERIALS = Object.fromEntries(list.map((m) => [m.id, m]));
+  return list;
+}
+async function loadStudentMaterials() {
+  const list = await studentMaterials();
+  $("#student-material-count").textContent = list.length ? filesWord(list.length) : "";
+  $("#student-materials").innerHTML = materialsHTML(list, false);
+}
+async function loadDashMaterials() {
+  const list = await studentMaterials();
+  const newest = [...list].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id).slice(0, 4);
+  $("#dash-materials").innerHTML = newest.map((m) => `
+    <li><span class="dm-title">${esc(m.subject)}: ${esc(m.label)}${isNewMaterial(m.created_at) ? ' <span class="badge soon">new</span>' : ""}</span>
+      <span class="dm-actions">${m.readable ? `<button class="link" data-ask-material="${m.id}">Ask Peer</button>` : ""}<a href="/api/materials/${m.id}/file" download>Download</a></span></li>`).join("")
+    + (list.length > newest.length ? `<li class="dm-more"><button class="link" data-all-materials>All ${list.length} files on your Reading list</button></li>` : "")
+    || '<li class="muted">Nothing from your teachers yet.</li>';
+}
+$$("#dash-materials, #student-materials").forEach((el) => el.addEventListener("click", (e) => {
+  const ask = e.target.closest("[data-ask-material]");
+  const m = ask && MATERIALS[ask.dataset.askMaterial];
+  if (m) {
+    showTab("chat");
+    return sendChat(`Help me study ${m.label} of ${m.subject} from my teacher's notes (${m.file_name}). Start with the key ideas in simple words, then ask me two quick questions.`);
+  }
+  if (e.target.closest("[data-all-materials]")) showTab("resources");
+}));
+
+// teachers: pick one of your classes and one of your subjects there, chapter-wise or complete, then the file
+let MAT_CLASSES = [];
+async function loadMaterialTab() {
+  MAT_CLASSES = (await api("/api/teacher/subjects")).classes;
+  const sel = $("#mat-class");
+  const keep = sel.value || String((ME.cls && ME.cls.id) || "");
+  sel.innerHTML = MAT_CLASSES.length
+    ? MAT_CLASSES.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
+    : '<option value="" disabled selected>Create a class first (Class → Create Class)</option>';
+  if (MAT_CLASSES.some((c) => String(c.id) === keep)) sel.value = keep;
+  fillMatSubjects();
+  loadMaterialList();
+}
+function fillMatSubjects() {
+  const c = MAT_CLASSES.find((x) => String(x.id) === $("#mat-class").value);
+  const sel = $("#mat-subject"), keep = sel.value;
+  const papers = c ? c.papers : [];
+  sel.innerHTML = papers.length
+    ? (papers.length > 1 ? '<option value="" disabled selected>Pick a subject</option>' : "") + papers.map((p) => `<option>${esc(p.name)}</option>`).join("")
+    : `<option value="" disabled selected>${c ? "None of your subjects here yet: add them under Tasks / Homework → Subjects handled" : "Pick a class first"}</option>`;
+  if (papers.some((p) => p.name === keep)) sel.value = keep;
+}
+function renderMaterials(list) {
+  $("#material-count").textContent = list.length ? filesWord(list.length) : "";
+  $("#material-list").innerHTML = materialsHTML(list, true);
+}
+async function loadMaterialList() {
+  const c = MAT_CLASSES.find((x) => String(x.id) === $("#mat-class").value);
+  $("#mat-list-title").textContent = c ? `Uploaded for ${c.name}` : "Uploaded";
+  if (!c) {
+    $("#material-count").textContent = "";
+    $("#material-list").innerHTML = '<p class="muted materials-empty">Create a class first, then upload study material for it here.</p>';
+    return;
+  }
+  renderMaterials(await api(`/api/teacher/materials?class_id=${c.id}`));
+}
+function syncMatKind() {
+  const chapter = $('#mat-kind input[value="chapter"]').checked;
+  $("#mat-chapter").hidden = !chapter;
+  $('#material-form [name="chapter_no"]').required = chapter;
+}
+$("#mat-class").addEventListener("change", () => { fillMatSubjects(); loadMaterialList(); });
+$$('#mat-kind input[name="kind"]').forEach((r) => r.addEventListener("change", syncMatKind));
+syncMatKind();
+$("#material-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, btn = form.querySelector("button.primary");
+  btn.disabled = true;
+  btn.textContent = "Uploading…";
+  try {
+    const res = await fetch("/api/teacher/materials", { method: "POST", body: new FormData(form) });
+    if (res.status === 401) { location.href = "/login"; return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "That didn't upload. Try again.");
+    // ready for the next file: same class, subject and kind, the next chapter number
+    const chapter = +form.chapter_no.value;
+    form.chapter_no.value = form.kind.value === "chapter" && chapter ? Math.min(chapter + 1, 99) : "";
+    form.chapter_name.value = form.note.value = form.file.value = "";
+    renderMaterials(data);
+    const c = MAT_CLASSES.find((x) => String(x.id) === form.class_id.value);
+    toast(`Uploaded. Students of ${c ? c.name : "the class"} can download it now, and Peer can help them with it.`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Upload";
+  }
+});
+$("#material-list").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-del-material]");
+  if (!b || !confirm(`Delete ${b.dataset.title}? Students won't see it any more, and Peer stops using it.`)) return;
+  renderMaterials(await api(`/api/teacher/materials/${b.dataset.delMaterial}`, { method: "DELETE" }));
+  toast(`${b.dataset.title} deleted.`);
+});
+
 // ------------------------------------------------------------ profile
 async function loadProfile() {
   const p = await api("/api/profile");
@@ -1213,20 +1347,71 @@ $("#my-classes").addEventListener("click", async (e) => {
   location.hash = "#class/classes";
   location.reload();
 });
-// Create Class: pick a semester, then tick the core papers you teach
+// Create Class: pick the class and the semester, then add the subjects you teach. Each subject
+// added goes into the Subjects dropdown; Delete removes the one picked there.
 let SYLLABUS = null;
-$("#new-class-form [name=name]").addEventListener("change", async (e) => {
+const newSubjects = [];
+function renderNewSubjects(pick) {
+  const sel = $("#new-subject-list");
+  const n = newSubjects.length;
+  sel.innerHTML = n ? newSubjects.map((s) => `<option>${esc(s)}</option>`).join("") : '<option value="">No subjects added yet</option>';
+  sel.disabled = !n;
+  $("#new-subject-del").disabled = !n;
+  if (pick) sel.value = pick;
+  $("#new-subject-hint").textContent = n
+    ? `${n} ${n === 1 ? "subject" : "subjects"} added. To remove one, pick it in the list and press Delete.`
+    : "Add each subject you teach in this class. It shows up in the list above, and you can delete it from there.";
+}
+// Suggestions while typing: the syllabus papers of this class (BCA, BCA (AI & ML)) not added yet
+async function suggestSubjects() {
+  const f = $("#new-class-form");
   SYLLABUS = SYLLABUS || await api("/api/syllabus");
-  const papers = SYLLABUS.papers[e.target.value] || [];
-  $("#new-papers .paper-list").innerHTML = papers.map((p) =>
-    `<label class="paper"><input type="checkbox" name="subjects" value="${esc(p.title)}"><span>${esc(p.title)}</span><small>${esc(p.code)}</small></label>`).join("");
-  $("#new-papers").hidden = !papers.length;
+  const added = new Set(newSubjects.map((s) => s.toLowerCase()));
+  const papers = (f.course.value && f.semester.value && SYLLABUS.papers[`${f.semester.value} Semester ${f.course.value}`]) || [];
+  $("#new-subject-ideas").innerHTML = papers.filter((p) => !added.has(p.title.toLowerCase()))
+    .map((p) => `<option value="${esc(p.title)}">${esc(p.code)}</option>`).join("");
+}
+function addNewSubject() {
+  const input = $("#new-subject");
+  const name = input.value.replace(/\s+/g, " ").trim().slice(0, 60);
+  input.focus();
+  if (!name) return;
+  const already = newSubjects.find((s) => s.toLowerCase() === name.toLowerCase());
+  if (already) toast(`${already} is already in the list.`);
+  else newSubjects.push(name);
+  renderNewSubjects(already || name);
+  suggestSubjects();
+  input.value = "";
+}
+$("#new-subject-add").addEventListener("click", addNewSubject);
+$("#new-subject").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); addNewSubject(); }  // Enter adds the subject, it doesn't create the class
 });
+$("#new-subject-del").addEventListener("click", () => {
+  const i = newSubjects.indexOf($("#new-subject-list").value);
+  if (i < 0) return;
+  const [gone] = newSubjects.splice(i, 1);
+  renderNewSubjects(newSubjects[Math.min(i, newSubjects.length - 1)]);
+  suggestSubjects();
+  toast(`${gone} deleted.`);
+});
+$$("#new-class-form [name=course], #new-class-form [name=semester]").forEach((sel) => sel.addEventListener("change", suggestSubjects));
+// A blank form for the next class: on opening the page, coming back to it, and after a class is created
+function resetNewClass() {
+  $("#new-class-form").reset();
+  newSubjects.length = 0;
+  renderNewSubjects();
+  $("#new-subject-ideas").innerHTML = "";
+}
+resetNewClass();
+window.addEventListener("pageshow", (e) => { if (e.persisted) resetNewClass(); });
 $("#new-class-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const data = { name: e.target.name.value, subjects: $$('#new-papers input[name="subjects"]:checked').map((c) => c.value) };
-  if (!data.subjects.length) return toast("Tick at least one paper you teach in this class.");
-  const { code } = await api("/api/teacher/classes", { method: "POST", body: data });
+  if ($("#new-subject").value.trim()) addNewSubject();  // typed but Add not pressed yet
+  if (!newSubjects.length) { $("#new-subject").focus(); return toast("Add at least one subject you teach in this class."); }
+  const data = { course: e.target.course.value, semester: e.target.semester.value, subjects: [...newSubjects] };
+  const { code } = await api("/api/teacher/classes", { method: "POST", body: data });  // on an error the entries stay, to fix
+  resetNewClass();
   sessionStorage.setItem("peer-new-class-code", code);
   location.hash = "#class/invite";
   location.reload();

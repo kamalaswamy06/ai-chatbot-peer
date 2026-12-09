@@ -24,7 +24,7 @@ Restart the app after editing it.
 
 ## Accounts and classes
 
-**Teacher menu:** Class, Tasks / Homework, Study group, About you. *Class* has three sub-tabs:
+**Teacher menu:** Class, Upload Study Material, Tasks / Homework, Study group, About you. *Class* has three sub-tabs:
 Create Class, Your Classes (your classes and the students in the one you're viewing), and Invite
 Students. *Tasks / Homework* has four: **Subjects handled** (opens first) lists every paper the teacher
 teaches, class by class, with how many tasks they've posted in each and which papers colleagues teach
@@ -35,9 +35,9 @@ that paper's class, and Peer then shows that class), **Track Submissions**, **Re
 and **Consolidated Mark Sheet**. Links can open a sub-tab directly, e.g. `/#tasks/consolidated`.
 
 - **Teacher:** on the sign-in page choose *I'm a teacher* and create an account (name, email,
-  password). Peer then opens *Class → Create Class*: pick the class (**I-VI Semester BCA** or
-  **I-IV Semester BCA (AI & ML)**, odd semesters listed first), tick the papers you teach there, and
-  you get a six-letter **class code**. *Class → Invite Students* shows the code and a join link to send to students.
+  password). Peer then opens *Class → Create Class*: pick the **Class** (BBA, BCA, BCA (AI & ML),
+  B.Com (Regular), B.Com (BDA) or B.Com (A&F)) and the **Semester** (I to VI), then add the
+  **Subjects** you teach there, and you get a six-letter **class code**. *Class → Invite Students* shows the code and a join link to send to students.
 - **Student:** choose *Join a class* and enter the code, your name, your email or student ID, and a password.
 - **Adding a whole class from Excel:** *Class → Invite Students → Add students from an Excel sheet*.
   Upload an `.xlsx` (or `.csv`) with one student per row: name and email or student ID / USN, plus an
@@ -53,10 +53,10 @@ and **Consolidated Mark Sheet**. Links can open a sub-tab directly, e.g. `/#task
   who have signed in are never touched.
 - Each student's chats, marks, study time and progress are private to them. The teacher sees a
   roster of risk levels, engagement, study minutes, average marks and last-seen dates, but never chats.
-- **Several classes:** a teacher can create each semester class once (*Class → Create Class*: pick the
-  semester, then tick your papers; classes they already have are greyed out) and switch between them from the sidebar. A class can also have several teachers, each with their own papers
+- **Several classes:** a teacher can create each class once (*Class → Create Class*: pick the class
+  and the semester, then add your subjects) and switch between them from the sidebar. A class can also have several teachers, each with their own papers
   (as in the demo). Teachers can no longer join a colleague's class with a code.
-- **Subjects:** each teacher picks the papers they teach in each class, at sign-up, in Create Class, or
+- **Subjects:** each teacher adds the subjects they teach in each class, in Create Class or
   on *Tasks / Homework → Subjects handled*. A paper belongs to one teacher per class ("Computer Architecture · Mr Rao"). Teachers post
   homework only for their own subjects, and can remove only their own subjects and homework, plus
   anything students shared. Every subject field in the app is a dropdown of the class's subjects,
@@ -98,10 +98,19 @@ and **Consolidated Mark Sheet**. Links can open a sub-tab directly, e.g. `/#task
 - Passwords are stored as salted hashes. Sign-in cookies are signed with `PEERBOT_SECRET_KEY`,
   which the app generates in `.env` on first run.
 
-**Classes and papers:** the app follows the Bengaluru City University SEP syllabus. A class is a
-semester of **BCA** (I-VI, from the university's "Syllabus for BCA [General], 2026-27 onwards") or of
-**BCA (AI & ML)** (I-IV, papers as set by the department). Its subjects are that semester's theory
-papers only: no labs, languages, project or internship. All of them are in [syllabus.py](syllabus.py):
+**Classes and subjects:** *Class → Create Class* has three parts, one below the other:
+
+1. **Class:** BBA, BCA, BCA (AI & ML), B.Com (Regular), B.Com (BDA) or B.Com (A&F).
+2. **Semester:** I to VI Semester, for every class. The class is named after both, e.g. *III Semester B.Com (A&F)*.
+3. **Subjects:** the teacher creating the class types each subject they teach and presses **Add**
+   (or Enter). Each one added appears in the Subjects dropdown; picking one there and pressing
+   **Delete** removes it. At least one subject is needed to create the class.
+
+Subjects are typed freely, for every class. For BCA and BCA (AI & ML), the theory papers of the
+Bengaluru City University SEP syllabus are suggested as you type (BCA from the university's
+"Syllabus for BCA [General], 2026-27 onwards"; BCA (AI & ML) I-IV as set by the department). A
+subject that matches a paper takes the syllabus spelling and course code. The suggestions are in
+[syllabus.py](syllabus.py):
 
 | Class | Papers |
 |---|---|
@@ -117,11 +126,11 @@ papers only: no labs, languages, project or internship. All of them are in [syll
 | IV Semester BCA (AI & ML) | Artificial Intelligence, Data Analytics, Internet of Things, Data Visualization, Probability and Statistics |
 
 The BCA (AI & ML) papers have no course codes yet; add them in `_AIML` in `syllabus.py`.
-Teachers tick papers from this list; nothing else can be typed in, and the server rejects any paper
-that isn't in that class's list. Under *Tasks / Homework → Subjects handled*, a co-teacher adds the papers
-still free with one click. Classes made before a change keep their old names and subjects.
-The class dropdowns on the sign-up page and in Create Class are built from `syllabus.py`, so a class
-added there appears everywhere.
+After the class is created, each teacher adds or removes their subjects under *Tasks / Homework →
+Subjects handled* (type a subject and press Add; × removes it). For BCA classes, the syllabus papers
+nobody has added yet are also offered there as one-click buttons. Classes made before a change keep
+their names and subjects. The Class and Semester dropdowns are built from `COURSES` and `SEMESTERS`
+in `syllabus.py`, so a course added there appears in Create Class.
 
 **Try it with sample data:** `python app.py --demo` creates *I Semester BCA, Section A (demo)* and *Section B (demo)*,
 shared by two teachers: `teacher@demo` (Ms Priya Nair: Discrete Structure, Problem Solving Technique)
@@ -209,6 +218,32 @@ situation, so it's instant and works offline (`encourage.py`).
 - **On your plate** (Chat sidebar) also mentions the day's submissions: "Normalisation sheet went in on
   time. Well done." / "ER diagram is submitted. Finishing it is what counts."
 
+## Study material from teachers: uploaded once, used by students and by Peer
+
+- **Upload Study Material** (teacher menu, right after *Class*): pick the **Class** (any of the
+  teacher's classes, not just the one being viewed) and the **Subject** (the teacher's own subjects
+  there), then **Chapter-wise** (chapter number, and a name if wanted) or **Complete study material**,
+  then the file: a **PDF or PowerPoint** (.pdf, .pptx, .ppt) up to 20 MB, with an optional note for
+  students. After an upload the form stays on the same class, subject and kind, with the next chapter
+  number filled in, so a teacher can upload chapter after chapter. Below the form, *Uploaded for
+  <class>* lists the class's material by subject (complete material first, then chapter by chapter)
+  with Download, and Delete for the teacher's own files. Each file says whether Peer can read it.
+- **Students** get a push notification, and see the newest files in a **Study material** card on their
+  dashboard (*Talk it through*), marked *new* for three days, with **Download** and **Ask Peer**. The
+  *Reading list* page has everything under *From your teachers*, by subject. A teacher task's
+  *Study material* panel on the Plan page lists the teacher's files for that paper first.
+- **Peer uses the material:** the text is read out of each PDF (page by page) and .pptx (slide by
+  slide, with speaker notes) once, on upload, and kept with the file (`materials.py`). With every chat
+  message, Peer is told which files the class has and gets the passages that best match the question
+  (up to about 4,500 characters), with their chapter and page or slide. It explains from the teacher's
+  own notes, in their terms, and says where to look. **Ask Peer** on a file starts a chat about it
+  (key ideas, then two quick questions), and *Help me write it* uses the material too. Old .ppt files
+  and scanned PDFs without text are still shared, but Peer can't read them (save as .pptx, or use a PDF
+  with real text). Files are kept in the database like submissions, so keep an eye on Supabase's free
+  500 MB.
+- Only the class's teachers and students can download a file, always as a download. A student's
+  download counts as activity in their engagement.
+
 ## New tasks: told in Peer, with study material and help writing
 
 - **Notifications when a teacher sets something:** students with notifications on get a push straight
@@ -282,7 +317,7 @@ needs HTTPS.
 
 | # | Function (from the document) | Where | How |
 |---|---|---|---|
-| 1 | Answering academic queries | Chat | The AI explains step by step and checks understanding with a follow-up question |
+| 1 | Answering academic queries | Chat | The AI explains step by step and checks understanding with a follow-up question; it answers from the teachers' uploaded study material when that covers the question |
 | 2 | Personalised study guidance | Chat, Planner | Each turn includes a learner snapshot (subjects, marks, goals, learning style, deadlines); generated study plans |
 | 3 | Monitoring learning activities & interaction patterns | `analytics.activity_summary` | Logs visits, chats, study sessions, posts and task completions; active days, peak hour, daily minutes |
 | 4 | Reminders for assignments, exams, schedules | Planner + Firebase | Due-soon/overdue badges, nudges, and push notifications 24 h and 1 h before deadlines |
@@ -318,7 +353,7 @@ All risk thresholds are in `THRESHOLDS` at the top of [analytics.py](analytics.p
 |---|---|
 | `app.py` | Flask server, JSON API, `.env` loading, demo class (`--demo`) |
 | `auth.py` | Sign-up, sign-in, class codes, password hashing, teacher-only checks |
-| `syllabus.py` | Semester classes (BCA, BCA (AI & ML)) and their papers (BCU SEP) |
+| `syllabus.py` | The classes and semesters in Create Class, and the BCA / BCA (AI & ML) syllabus papers suggested as subjects (BCU SEP) |
 | `bot.py` | Groq integration (plus optional Claude), learner context, offline responder |
 | `database.py` | Supabase/PostgreSQL or SQLite storage; one set of SQL for both |
 | `notifications.py` | Firebase Cloud Messaging: device tokens, reminder scheduler, service worker |
@@ -326,6 +361,7 @@ All risk thresholds are in `THRESHOLDS` at the top of [analytics.py](analytics.p
 | `screentime.py` | Time away from Peer and its reminders; the optional Peer Focus extension's linking, time per site and nudges |
 | `encourage.py` | The note on each visit, praise for on-time submissions, kind words for late ones, the "New assignment from..." note |
 | `guides.py` | Study material for a teacher's task: topics from Groq (kept per task), links to free material |
+| `materials.py` | Teachers' uploaded study material: text from PDFs and PowerPoints, and the passages Peer gets for each question |
 | `extension/` | Optional Peer Focus browser extension (not offered in the app): site list, time counting, popup |
 | `templates/index.html`, `static/` | Single-page interface |
 

@@ -52,6 +52,7 @@ import bot
 import database
 import encourage
 import guides
+import materials
 import notifications
 import screentime
 import syllabus
@@ -64,7 +65,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
-    MAX_CONTENT_LENGTH=11 * 1024 * 1024,  # assignment uploads: 10 MB file + form fields
+    MAX_CONTENT_LENGTH=21 * 1024 * 1024,  # study material: 20 MB file + form fields (other uploads: 10 MB)
 )
 app.register_blueprint(auth.bp)
 
@@ -158,7 +159,7 @@ def subject_from(d: dict, required: bool = False, mine_only: bool = False, class
 
 for code in (400, 401, 403, 404, 429):
     app.register_error_handler(code, lambda e, code=code: (jsonify(error=e.description), code))
-app.register_error_handler(413, lambda e: (jsonify(error="That file is too big. The limit is 10 MB."), 413))
+app.register_error_handler(413, lambda e: (jsonify(error="That file is too big. Study material can be up to 20 MB, other files 10 MB."), 413))
 
 
 # ---------------------------------------------------------------- pages
@@ -167,7 +168,7 @@ app.register_error_handler(413, lambda e: (jsonify(error="That file is too big. 
 def index():
     if not current_user():
         return redirect("/login")
-    return render_template("index.html", class_groups=syllabus.GROUPS)
+    return render_template("index.html", courses=syllabus.COURSES, semesters=syllabus.SEMESTERS)
 
 
 @app.get("/login")
@@ -195,7 +196,7 @@ def whoami():
                 "SELECT u.name FROM class_teachers t JOIN users u ON u.id = t.user_id WHERE t.class_id = ? ORDER BY t.id", (cid,))],
             "subjects": subjects,
             "semester": syllabus.semester_of(u["class_name"]),
-            "syllabus": syllabus.papers_for(u["class_name"]),  # core papers teachers pick from (None: older class)
+            "syllabus": syllabus.papers_for(u["class_name"]),  # papers suggested as subjects (None: no syllabus)
         }
         if teacher:  # the join code is only ever shown to teachers
             cls["code"] = one("SELECT code FROM classes WHERE id = ?", (cid,))["code"]
@@ -249,7 +250,7 @@ def delete_subject(sid: int):
 # ---------------------------------------------------------------- Subjects handled: a teacher's papers in every class
 
 def _handled() -> dict:
-    """Each class the teacher teaches, with their papers there, colleagues' papers, and papers still free."""
+    """Each class the teacher teaches, with their papers there, colleagues' papers, and syllabus papers still free."""
     uid_ = me()["id"]
     classes = rows(
         "SELECT c.id, c.name, (SELECT COUNT(*) FROM users s WHERE s.class_id = c.id AND s.role = 'student') AS students "
@@ -268,8 +269,8 @@ def _handled() -> dict:
         total += len(mine)
         out.append({**c, "current": c["id"] == me()["class_id"], "papers": mine,
                     "others": [{"name": s["name"], "teacher": s["teacher_name"]} for s in subjects if s["teacher_id"] != uid_],
-                    # papers still free to take (None: an older class without a syllabus, where any name can be typed)
-                    "free": None if syl is None else [p for p in syl if p["title"].lower() not in taken]})
+                    # syllabus papers nobody has added yet, offered as suggestions (any name can be typed)
+                    "suggest": [p for p in syl or [] if p["title"].lower() not in taken]})
     return {"classes": out, "total": total}
 
 
@@ -314,7 +315,7 @@ def drop_subject(sid: int):
 @teacher_required
 def create_another_class():
     d = body()
-    name = auth.class_name_from(d.get("name"), me()["id"])
+    name = auth.class_name_from(d, me()["id"])  # {course, semester} from Create Class
     cls = auth.create_class(name, me()["id"], auth.papers_from(name, d.get("subjects")))
     return jsonify(id=cls["id"], code=cls["code"]), 201
 
@@ -1104,6 +1105,28 @@ ALLOWED_UPLOADS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".heic", ".doc", ".
 MAX_UPLOAD = 10 * 1024 * 1024
 
 
+def _upload_fields(upload, allowed=ALLOWED_UPLOADS, limit: int = MAX_UPLOAD,
+                   wrong_type: str = "That type of file can't be uploaded. Use PDF, Word, PowerPoint, Excel, an image, "
+                                     "a text or code file, or ZIP.") -> tuple[str, str, int, bytes]:
+    """(name, type, size, bytes) of an uploaded file: an allowed type, not empty, not over the limit."""
+    name = os.path.basename(upload.filename.replace("\\", "/"))[:120] or "file"
+    if os.path.splitext(name)[1].lower() not in allowed:
+        abort(400, wrong_type)
+    data = upload.read(limit + 1)
+    if len(data) > limit:
+        abort(400, f"That file is too big. The limit is {limit // (1024 * 1024)} MB.")
+    if not data:
+        abort(400, "That file is empty.")
+    return name, upload.mimetype or "application/octet-stream", len(data), data
+
+
+def _download(name: str, data) -> Response:
+    # always a download, never shown inline, so an uploaded web page can't run in the app
+    resp = send_file(io.BytesIO(bytes(data)), mimetype="application/octet-stream", as_attachment=True, download_name=name)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 @app.post("/api/tasks/<key>/submit")
 @login_required
 def submit_assignment(key: str):
@@ -1123,17 +1146,7 @@ def submit_assignment(key: str):
     text = (request.form.get("body") or "").strip()[:20000]
     upload = request.files.get("file")
     existing = one("SELECT id, file_name FROM submissions WHERE class_task_id = ? AND user_id = ?", (tid, me()["id"]))
-    file_fields = None
-    if upload and upload.filename:
-        name = os.path.basename(upload.filename.replace("\\", "/"))[:120] or "file"
-        if os.path.splitext(name)[1].lower() not in ALLOWED_UPLOADS:
-            abort(400, "That type of file can't be uploaded. Use PDF, Word, PowerPoint, Excel, an image, a text or code file, or ZIP.")
-        data = upload.read(MAX_UPLOAD + 1)
-        if len(data) > MAX_UPLOAD:
-            abort(400, "That file is too big. The limit is 10 MB.")
-        if not data:
-            abort(400, "That file is empty.")
-        file_fields = (name, upload.mimetype or "application/octet-stream", len(data), data)
+    file_fields = _upload_fields(upload) if upload and upload.filename else None
     if not text and not file_fields and not (existing and existing["file_name"]):
         abort(400, "Write your answer or attach a file.")
 
@@ -1166,11 +1179,117 @@ def submission_file(sid: int):
         sub["user_id"] == u["id"] or (u["role"] == "teacher" and auth.is_class_teacher(sub["class_id"], u["id"])))
     if not allowed:
         abort(404)
-    # always a download, never shown inline, so an uploaded web page can't run in the app
-    resp = send_file(io.BytesIO(bytes(sub["file_data"])), mimetype="application/octet-stream",
-                     as_attachment=True, download_name=sub["file_name"])
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    return resp
+    return _download(sub["file_name"], sub["file_data"])
+
+
+# ---------------------------------------------------------------- study material
+# Teachers upload it on the Upload Study Material tab: a PDF or PowerPoint for a subject they teach,
+# one chapter or the complete material, in any of their classes. Students download it from their
+# dashboard and Reading list, and Peer answers from its text (materials.py).
+
+MATERIAL_KINDS = ("chapter", "complete")
+
+
+def _materials(cid: int) -> list[dict]:
+    """A class's study material (without the files): by subject, complete material first, then chapter by chapter."""
+    out = rows(
+        "SELECT m.id, m.subject, m.kind, m.chapter_no, m.chapter_name, m.title, m.note, m.file_name, m.file_size, m.created_at, "
+        "m.teacher_id, u.name AS teacher, CASE WHEN LENGTH(COALESCE(m.text_content, '')) > 0 THEN 1 ELSE 0 END AS readable "
+        "FROM class_materials m LEFT JOIN users u ON u.id = m.teacher_id WHERE m.class_id = ? "
+        "ORDER BY LOWER(m.subject), CASE WHEN m.kind = 'complete' THEN 0 ELSE 1 END, m.chapter_no, m.created_at DESC, m.id DESC", (cid,))
+    for m in out:
+        m["mine"] = m.pop("teacher_id") == me()["id"]
+        m["label"] = materials.label(m)
+        m["readable"] = bool(m["readable"])
+    return out
+
+
+def _taught_class(raw) -> int:
+    try:
+        cid = int(raw or 0)
+    except (TypeError, ValueError):
+        cid = 0
+    if not cid or not auth.is_class_teacher(cid, me()["id"]):
+        abort(403, "Pick one of your classes.")
+    return cid
+
+
+@app.get("/api/class/materials")
+@login_required
+def list_materials():
+    """Students: everything their teachers shared with their class."""
+    if not me().get("class_id"):
+        return jsonify([])
+    return jsonify(_materials(my_class_id()))
+
+
+@app.get("/api/teacher/materials")
+@teacher_required
+def teacher_materials():
+    return jsonify(_materials(_taught_class(request.args.get("class_id"))))
+
+
+@app.post("/api/teacher/materials")
+@teacher_required
+def upload_material():
+    form = request.form
+    cid = _taught_class(form.get("class_id"))
+    subject = subject_from({"subject": form.get("subject")}, required=True, class_id=cid)
+    if not one("SELECT id FROM class_subjects WHERE class_id = ? AND name = ? AND teacher_id = ?", (cid, subject, me()["id"])):
+        abort(403, f"{subject} is taught by another teacher in this class. You can upload material for your own subjects.")
+    kind = form.get("kind") or "chapter"
+    if kind not in MATERIAL_KINDS:
+        abort(400, "Choose chapter-wise or complete study material.")
+    chapter_no, chapter_name = None, ""
+    if kind == "chapter":
+        try:
+            chapter_no = int(form.get("chapter_no") or 0)
+        except ValueError:
+            chapter_no = 0
+        if not 1 <= chapter_no <= 99:
+            abort(400, "Give the chapter number (1 to 99).")
+        chapter_name = " ".join((form.get("chapter_name") or "").split())[:120]
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        abort(400, "Choose the PDF or PowerPoint file to upload.")
+    name, ftype, size, data = _upload_fields(upload, materials.EXTENSIONS, materials.MAX_BYTES,
+                                             "Upload a PDF or a PowerPoint (.ppt or .pptx) file.")
+    title = materials.label({"kind": kind, "chapter_no": chapter_no, "chapter_name": chapter_name})
+    note = (form.get("note") or "").strip()[:500]
+    text = materials.extract_text(name, data)  # what Peer reads ('' for .ppt and scanned PDFs)
+    execute("INSERT INTO class_materials (class_id, teacher_id, subject, kind, chapter_no, chapter_name, title, note, "
+            "file_name, file_type, file_size, file_data, text_content, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, me()["id"], subject, kind, chapter_no, chapter_name, title, note, name, ftype, size, data, text, now()))
+    notifications.notify_class(cid, f"New study material from {me()['name']}",
+                               f"{subject}: {title}. It's on your dashboard, and Peer can help you with it.", "/#chat")
+    return jsonify(_materials(cid)), 201
+
+
+@app.delete("/api/teacher/materials/<int:mid>")
+@teacher_required
+def delete_material(mid: int):
+    m = one("SELECT class_id, teacher_id FROM class_materials WHERE id = ?", (mid,))
+    if not m or not auth.is_class_teacher(m["class_id"], me()["id"]):
+        abort(404)
+    if m["teacher_id"] not in (None, me()["id"]):
+        abort(403, "Only the teacher who uploaded it can delete it.")
+    execute("DELETE FROM class_materials WHERE id = ?", (mid,))
+    return jsonify(_materials(m["class_id"]))
+
+
+@app.get("/api/materials/<int:mid>/file")
+@login_required
+def material_file(mid: int):
+    """Download study material: for the students and teachers of that class."""
+    m = one("SELECT class_id, subject, title, file_name, file_data FROM class_materials WHERE id = ?", (mid,))
+    u = me()
+    allowed = m and ((u["role"] == "student" and u["class_id"] == m["class_id"])
+                     or (u["role"] == "teacher" and auth.is_class_teacher(m["class_id"], u["id"])))
+    if not allowed:
+        abort(404)
+    if u["role"] == "student":
+        log_activity("material", f"{m['subject']}: {m['title']}"[:80])
+    return _download(m["file_name"], m["file_data"])
 
 
 # ---------------------------------------------------------------- teacher mark sheets
@@ -1487,7 +1606,9 @@ def task_guide(key: str):
     t = _class_item(tid)
     if t["kind"] == "event":
         abort(400, "Class events don't need study material.")
-    return jsonify(guides.guide_for(t))
+    # the teacher's own files for that paper come first
+    mine = [m for m in _materials(t["class_id"]) if t.get("subject") and m["subject"].lower() == t["subject"].lower()]
+    return jsonify({**guides.guide_for(t), "teacher_material": mine})
 
 
 @app.get("/api/welcome")

@@ -106,13 +106,23 @@ def create_class(name: str, teacher_id: int, subjects: list[str] | None = None) 
     return {"id": cid, "name": name, "code": code}
 
 
-def class_name_from(raw, teacher_id: int | None = None) -> str:
-    """A class chosen from syllabus.CLASS_NAMES, ignoring capitals and spaces ('III Semester BCA(AI&ML)' works).
+def class_name_from(d: dict, teacher_id: int | None = None) -> str:
+    """The class picked in Create Class: a course from syllabus.COURSES and a semester ('III' or
+    'III Semester'), or a whole name like 'III Semester BBA'. Capitals and spaces are ignored.
     A teacher can't have the same class twice."""
     squash = lambda s: "".join(str(s or "").split()).lower()
-    value = next((n for n in syllabus.CLASS_NAMES if squash(n) == squash(raw)), None)
-    if not value:
-        abort(400, "Choose the class: " + ", ".join(syllabus.CLASS_NAMES) + ".")
+    if d.get("course") or d.get("semester"):
+        course = next((c for c in syllabus.COURSES if squash(c) == squash(d.get("course"))), None)
+        if not course:
+            abort(400, "Choose the class: " + ", ".join(syllabus.COURSES) + ".")
+        sem = squash(d.get("semester")).removesuffix("semester").upper()
+        if sem not in syllabus.SEMESTERS:
+            abort(400, "Choose the semester: I to VI.")
+        value = syllabus.class_name(sem, course)
+    else:
+        value = next((n for n in syllabus.CLASS_NAMES if squash(n) == squash(d.get("name"))), None)
+        if not value:
+            abort(400, "Choose the class and the semester.")
     if teacher_id and one("SELECT c.id FROM class_teachers t JOIN classes c ON c.id = t.class_id "
                           "WHERE t.user_id = ? AND c.name = ?", (teacher_id, value)):
         abort(400, f"You already have {value}. Open it from Your Classes.")
@@ -120,22 +130,13 @@ def class_name_from(raw, teacher_id: int | None = None) -> str:
 
 
 def papers_from(class_name: str, raw, required: bool = True) -> list[str]:
-    """The papers a teacher picked, checked against the class's core papers in the syllabus.
-    Returns the syllabus spelling. Older classes not tied to a semester accept any name."""
+    """The subjects a teacher added, trimmed and de-duplicated. Any name is fine; one that matches a
+    syllabus paper of the class (ignoring capitals) takes the syllabus spelling."""
     picked = clean_subjects(raw)
-    allowed = syllabus.papers_for(class_name)
     if required and not picked:
-        abort(400, "Tick at least one paper you teach in this class.")
-    if allowed is None:
-        return picked
-    by_title = {p["title"].lower(): p["title"] for p in allowed}
-    out = []
-    for name in picked:
-        if name.lower() not in by_title:
-            abort(400, f"\u201c{name}\u201d isn't a core paper of {class_name}. Choose from: "
-                       + ", ".join(p["title"] for p in allowed) + ".")
-        out.append(by_title[name.lower()])
-    return out
+        abort(400, "Add at least one subject you teach in this class.")
+    by_title = {p["title"].lower(): p["title"] for p in syllabus.papers_for(class_name) or []}
+    return [by_title.get(name.lower(), name) for name in picked]
 
 
 def clean_subjects(raw) -> list[str]:

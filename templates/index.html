@@ -26,6 +26,7 @@
     <button data-tab="focus" data-role="student"><span class="n"></span>Focus</button>
     <button data-tab="progress" data-role="student"><span class="n"></span>How it's going</button>
     <button data-tab="class" data-role="teacher"><span class="n"></span>Class</button>
+    <button data-tab="material" data-role="teacher"><span class="n"></span>Upload Study Material</button>
     <button data-tab="tasks" data-role="teacher"><span class="n"></span>Tasks / Homework</button>
     <button data-tab="discuss"><span class="n"></span>Study group</button>
     <button data-tab="resources" data-role="student"><span class="n"></span>Reading list</button>
@@ -67,6 +68,10 @@
         <div class="margin-notes">
           <h3>On your plate</h3>
           <ul id="nudge-list" class="nudges"></ul>
+        </div>
+        <div class="margin-notes dash-materials-box" data-role="student">
+          <h3>Study material</h3>
+          <ul id="dash-materials" class="dash-materials"></ul>
         </div>
       </aside>
     </div>
@@ -203,7 +208,7 @@
   <section id="tab-class" class="tab">
     <header class="page-head">
       <h1 id="class-title">Class</h1>
-      <p id="class-teachers">Set up your classes, invite students and choose the papers you teach.</p>
+      <p id="class-teachers">Set up your classes, invite students and add the subjects you teach.</p>
     </header>
     <nav class="subtabs" role="tablist" aria-label="Class">
       <button role="tab" data-sub="create">Create Class</button>
@@ -214,10 +219,16 @@
     <div class="subpanel" data-sub="create">
       <div class="panel narrow">
         <h2>Start a new class</h2>
-        <form id="new-class-form" class="form">
-          <label>Class<select name="name" required><option value="" disabled selected>Choose the semester</option>{% for label, names in class_groups %}<optgroup label="{{ label }}">{% for n in names %}<option>{{ n }}</option>{% endfor %}</optgroup>{% endfor %}</select></label>
-          <fieldset class="papers" id="new-papers" hidden><legend>Papers you teach there</legend><div class="paper-list"></div>
-            <p class="hint">Core papers from the Bengaluru City University SEP syllabus (no labs).</p></fieldset>
+        <form id="new-class-form" class="form" autocomplete="off">
+          <label>Class<select name="course" required><option value="" disabled selected>Choose the class</option>{% for c in courses %}<option>{{ c }}</option>{% endfor %}</select></label>
+          <label>Semester<select name="semester" required><option value="" disabled selected>Choose the semester</option>{% for s in semesters %}<option value="{{ s }}">{{ s }} Semester</option>{% endfor %}</select></label>
+          <fieldset class="subjects-picker" id="new-subjects">
+            <legend>Subjects</legend>
+            <div class="inline"><select id="new-subject-list" aria-label="Subjects added"></select><button type="button" id="new-subject-del">Delete</button></div>
+            <div class="inline"><input id="new-subject" list="new-subject-ideas" maxlength="60" placeholder="Type a subject you teach" aria-label="New subject"><button type="button" id="new-subject-add">Add</button></div>
+            <datalist id="new-subject-ideas"></datalist>
+            <p class="hint" id="new-subject-hint">Add each subject you teach in this class. It shows up in the list above, and you can delete it from there.</p>
+          </fieldset>
           <button class="primary">Create class</button>
         </form>
         <p class="hint">Next you'll add students, either by sharing a six-letter code or by uploading an Excel sheet.</p>
@@ -279,6 +290,42 @@
       </div>
     </div>
 
+  </section>
+
+  <!-- TEACHER main tab: Upload Study Material (PDF or PowerPoint, chapter-wise or complete; students and Peer use it) -->
+  <section id="tab-material" class="tab">
+    <header class="page-head">
+      <h1>Upload Study Material</h1>
+      <p>Share your notes and slides with a class, chapter by chapter or as the complete material. Students find them on their
+        dashboard, and Peer uses them to answer their questions.</p>
+    </header>
+    <div class="panel narrow">
+      <h2>Upload</h2>
+      <form id="material-form" class="form" autocomplete="off">
+        <div class="row class-subject">
+          <label>Class<select name="class_id" id="mat-class" required></select></label>
+          <label>Subject<select name="subject" id="mat-subject" required></select></label>
+        </div>
+        <fieldset class="kind-pills" id="mat-kind">
+          <legend>Study material</legend>
+          <label><input type="radio" name="kind" value="chapter" checked><span>Chapter-wise</span></label>
+          <label><input type="radio" name="kind" value="complete"><span>Complete study material</span></label>
+        </fieldset>
+        <div class="row" id="mat-chapter">
+          <label class="chapter-no">Chapter no.<input name="chapter_no" type="number" min="1" max="99" inputmode="numeric" required></label>
+          <label>Chapter name<input name="chapter_name" maxlength="120" placeholder="Normalisation"></label>
+        </div>
+        <label>File<input type="file" name="file" accept=".pdf,.ppt,.pptx" required aria-describedby="mat-file-hint"></label>
+        <label>Note for students, if any<textarea name="note" rows="2" maxlength="500" placeholder="Read this before Monday's class."></textarea></label>
+        <button class="primary">Upload</button>
+      </form>
+      <p class="hint" id="mat-file-hint">A PDF or PowerPoint, up to 20 MB. Students of the class get a notification. Peer reads PDFs and .pptx
+        slides; save an older .ppt as .pptx so Peer can read it too. Scanned pages without text can't be read.</p>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2 id="mat-list-title">Uploaded</h2><span id="material-count" class="muted"></span></div>
+      <div id="material-list" class="materials"></div>
+    </div>
   </section>
 
   <!-- TEACHER main tab 2: Tasks / Homework (subjects handled, create a task, track submissions, review and assign marks, consolidated mark sheet) -->
@@ -385,8 +432,12 @@
   <section id="tab-resources" class="tab">
     <header class="page-head">
       <h1>Reading list</h1>
-      <p>Free material for the subjects that need the most work, in the format you said you prefer.</p>
+      <p>Study material from your teachers, and free material for the subjects that need the most work, in the format you said you prefer.</p>
     </header>
+    <div class="panel">
+      <div class="panel-head"><h2>From your teachers</h2><span id="student-material-count" class="muted"></span></div>
+      <div id="student-materials" class="materials"></div>
+    </div>
     <form id="res-form" class="inline search">
       <input name="subject" list="subject-list" placeholder="Look up any subject or topic">
       <button class="primary">Search</button>

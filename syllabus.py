@@ -1,4 +1,8 @@
-"""The classes and core papers teachers can choose from.
+"""The classes teachers can start, and the syllabus papers suggested as subjects.
+
+Classes: BBA, BCA, BCA (AI & ML), B.Com (Regular), B.Com (BDA) and B.Com (A&F), semesters I-VI
+(see COURSES). Teachers add the subjects of a class themselves. For BCA and BCA (AI & ML) the
+syllabus papers below are suggested.
 
 BCA: Bengaluru City University, "Syllabus for BCA [General], 2026-27 onwards" (CBCS, as per SEP),
 course structure for semesters I-VI. Course codes are the university's.
@@ -68,44 +72,51 @@ PROGRAMMES: list[tuple[str, str, dict[str, list[Paper]]]] = [
     ("BCA (AI & ML)", "BCA (AI & ML)", _AIML),
 ]
 
-_ORDER = ["I", "II", "III", "IV", "V", "VI"]
+SEMESTERS = ["I", "II", "III", "IV", "V", "VI"]
+
+# The classes a teacher can start (Create Class: Class, then Semester). The class is named
+# '<semester> Semester <course>', e.g. 'III Semester B.Com (A&F)'. Teachers type the subjects
+# themselves; for BCA and BCA (AI & ML) the syllabus papers above are only offered as suggestions.
+COURSES = ["BBA", "BCA", "BCA (AI & ML)", "B.Com (Regular)", "B.Com (BDA)", "B.Com (A&F)"]
 
 
 def class_name(semester: str, programme: str = "BCA") -> str:
     return f"{semester} Semester {programme}"
 
 
-# class name -> papers, and the order teachers see them in: per programme, odd semesters then even
-CLASSES: dict[str, list[Paper]] = {}
-GROUPS: list[tuple[str, list[str]]] = []
-for _label, _programme, _papers in PROGRAMMES:
-    for _parity, _sems in (("odd semesters", [s for s in _ORDER[0::2] if s in _papers]),
-                           ("even semesters", [s for s in _ORDER[1::2] if s in _papers])):
-        GROUPS.append((f"{_label} · {_parity}", [class_name(s, _programme) for s in _sems]))
-        for s in _sems:
-            CLASSES[class_name(s, _programme)] = _papers[s]
+CLASS_NAMES = [class_name(s, c) for c in COURSES for s in SEMESTERS]
 
-CLASS_NAMES = [n for _, names in GROUPS for n in names]
+# class name -> syllabus papers (only BCA and BCA (AI & ML) have them)
+CLASSES: dict[str, list[Paper]] = {
+    class_name(s, programme): papers[s] for _, programme, papers in PROGRAMMES for s in SEMESTERS if s in papers
+}
 
-# 'III Semester BCA (AI & ML), Section A (demo)' -> 'III Semester BCA (AI & ML)'; the optional
-# programme part is tried first, so 'I Semester BCA (AI & ML)' never reads as 'I Semester BCA'
-_CLASS_RE = re.compile(r"^((I|II|III|IV|V|VI) Semester BCA(?: \(AI & ML\))?)(?=$|[ ,])")
+# 'III Semester BCA (AI & ML), Section A (demo)' -> 'III Semester BCA (AI & ML)'. Longer course
+# names are tried first, so 'I Semester BCA (AI & ML)' never reads as 'I Semester BCA'.
+_KNOWN = sorted(set(COURSES) | {p for _, p, _ in PROGRAMMES}, key=len, reverse=True)
+_CLASS_RE = re.compile(r"^((I|II|III|IV|V|VI) Semester (?:" + "|".join(map(re.escape, _KNOWN)) + r"))(?=$|[ ,])")
+
+
+def class_of(name: str | None) -> str | None:
+    """'III Semester BBA, Section A' -> 'III Semester BBA'; None for older classes with other names."""
+    m = _CLASS_RE.match(name or "")
+    return m.group(1) if m else None
 
 
 def syllabus_class(name: str | None) -> str | None:
-    """The syllabus class a class belongs to, or None for older classes not tied to one."""
-    m = _CLASS_RE.match(name or "")
-    return m.group(1) if m and m.group(1) in CLASSES else None
+    """The syllabus class a class belongs to, or None when there's no syllabus for it."""
+    found = class_of(name)
+    return found if found in CLASSES else None
 
 
 def semester_of(name: str | None) -> str | None:
     """'III Semester BCA (AI & ML)' -> 'III'."""
-    found = syllabus_class(name)
+    found = class_of(name)
     return found.split(" ", 1)[0] if found else None
 
 
 def papers_for(name: str | None) -> list[dict] | None:
-    """The core papers of a class, or None for older classes not tied to the syllabus."""
+    """The syllabus papers of a class (suggestions when adding subjects), or None when there's no syllabus."""
     found = syllabus_class(name)
     if not found:
         return None
@@ -115,6 +126,7 @@ def papers_for(name: str | None) -> list[dict] | None:
 def as_json() -> dict:
     return {
         "source": SOURCE,
-        "groups": [{"label": label, "classes": names} for label, names in GROUPS],
-        "papers": {n: papers_for(n) for n in CLASS_NAMES},
+        "courses": COURSES,
+        "semesters": SEMESTERS,
+        "papers": {n: papers_for(n) for n in CLASSES},
     }

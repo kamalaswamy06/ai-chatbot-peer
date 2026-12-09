@@ -33,6 +33,7 @@ TABLES = (
     "assessment_items", "marks", "submissions",
     "study_sessions", "assessments", "screen_time", "discussions", "posts", "push_tokens",
     "notifications_sent", "ext_devices", "site_time", "screen_nudges", "away_time", "task_guides", "task_alerts",
+    "class_materials",
 )
 
 SCHEMA = """
@@ -263,6 +264,27 @@ CREATE TABLE IF NOT EXISTS task_alerts (
     created_at TEXT NOT NULL,
     UNIQUE (user_id, class_task_id)
 );
+-- study material a teacher shares with a class (Upload Study Material): a PDF or PowerPoint, one chapter
+-- or the complete material of a subject. Students download it (dashboard, Reading list), and Peer answers
+-- from its text. The file is kept in the database, like submissions.
+CREATE TABLE IF NOT EXISTS class_materials (
+    id {pk},
+    class_id BIGINT NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    teacher_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'complete',  -- chapter | complete
+    chapter_no INTEGER,
+    chapter_name TEXT DEFAULT '',
+    title TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    file_name TEXT NOT NULL,
+    file_type TEXT,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    file_data {blob} NOT NULL,
+    text_content TEXT DEFAULT '',            -- the file's text, for Peer
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_materials_class ON class_materials (class_id);
 CREATE INDEX IF NOT EXISTS ix_users_class ON users (class_id);
 CREATE INDEX IF NOT EXISTS ix_subjects_class ON class_subjects (class_id);
 CREATE INDEX IF NOT EXISTS ix_class_teachers_user ON class_teachers (user_id);
@@ -427,6 +449,11 @@ def _upgrade(run) -> None:
         run("UPDATE classes SET name = ? WHERE name = ?", (full, short))
     if "must_change_password" not in _columns(run, "users"):
         run("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+    have = _columns(run, "class_materials")  # chapter-wise or complete, and the text Peer reads
+    for col, ddl in (("kind", "kind TEXT NOT NULL DEFAULT 'complete'"), ("chapter_no", "chapter_no INTEGER"),
+                     ("chapter_name", "chapter_name TEXT DEFAULT ''"), ("text_content", "text_content TEXT DEFAULT ''")):
+        if col not in have:
+            run(f"ALTER TABLE class_materials ADD COLUMN {ddl}")
     # the class creator teaches there, and teaches the subjects added before subjects had teachers
     run("INSERT INTO class_teachers (class_id, user_id, created_at) "
         "SELECT c.id, c.teacher_id, c.created_at FROM classes c WHERE c.teacher_id IS NOT NULL "

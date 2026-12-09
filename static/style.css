@@ -478,23 +478,51 @@ label.check .muted { font-size: .85rem; }
 .subject-chips li:not(.mine) { padding-right: .9rem; }
 .subject-chips li.mine { background: var(--card); color: var(--label); box-shadow: inset 0 0 0 1.25px var(--label); }
 .subject-chips li.mine .who { color: var(--label-2); }
-/* ---------------------------------------------------------- core papers to tick when creating a class */
-fieldset.papers { border: 0; margin: 0; padding: 0; min-width: 0; }
-fieldset.papers legend { padding: 0; margin-bottom: .4rem; font-size: .85rem; font-weight: 500; color: var(--label-2); }
-fieldset.papers .hint { margin: .45rem 0 0; font-size: .8rem; }
-.paper-list { display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--sep-strong); overflow: hidden; }
-.form label.paper { flex-direction: row; align-items: center; gap: .7rem; padding: .6rem .85rem; cursor: pointer; color: var(--label);
-  font-size: .95rem; font-weight: 400; border-bottom: 1px solid var(--sep); }
-.form label.paper:last-child { border-bottom: 0; }
-.form label.paper:hover { background: var(--fill-2); }
-.form label.paper > span { flex: 1; }
-.form label.paper > small { color: var(--label-3); font-family: var(--mono); font-size: .76rem; }
-label.paper input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; width: 20px; height: 20px; padding: 0; margin: 0;
-  border: 1.6px solid var(--label-3); border-radius: 50%; background: transparent no-repeat center / 11px; cursor: pointer;
-  transition: transform var(--pop-dur) var(--spring-pop); }
-label.paper input[type=checkbox]:active { transform: scale(.88); transition: transform 100ms ease-out; }
-label.paper input[type=checkbox]:checked { background-color: var(--accent); border-color: var(--accent); background-image: var(--check); }
-label.paper input[type=checkbox]:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+/* ---------------------------------------------------------- study material: teacher's uploads, students' Reading list */
+.material-group + .material-group { margin-top: 1.2rem; }
+.material-group h3 { margin: 0 0 .45rem; font-size: .95rem; font-weight: 600; }
+.material-items { list-style: none; margin: 0; padding: 0; border-radius: 12px; border: 1px solid var(--sep-strong); overflow: hidden; }
+.material-items li { display: flex; align-items: center; gap: .6rem; padding: .7rem .9rem; border-bottom: 1px solid var(--sep); }
+.material-items li:last-child { border-bottom: 0; }
+.material-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.material-title { font-weight: 600; overflow-wrap: anywhere; }
+.material-meta { font-size: .8rem; color: var(--label-2); overflow-wrap: anywhere; }
+.material-note { margin: .25rem 0 0; font-size: .9rem; color: var(--label-2); }
+.material-actions { flex: none; display: flex; align-items: center; gap: .4rem; }
+.material-actions > .button-link, .material-actions > button { margin: 0; }
+.materials-empty { margin: 0; }
+@media (max-width: 600px) {
+  .material-items li { flex-wrap: wrap; }
+  .material-main { flex-basis: 100%; }
+}
+/* Upload Study Material: chapter-wise or complete, as two pill choices */
+fieldset.kind-pills { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
+fieldset.kind-pills legend { padding: 0; margin-bottom: .4rem; font-size: .85rem; font-weight: 500; color: var(--label-2); }
+.form fieldset.kind-pills label { flex-direction: row; align-items: center; gap: 0; cursor: pointer; }
+fieldset.kind-pills input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+fieldset.kind-pills span { padding: .5rem 1.05rem; border-radius: 980px; font-size: .95rem; font-weight: 500; color: var(--label);
+  box-shadow: inset 0 0 0 1.25px var(--sep-strong); transition: background 150ms ease-out, color 150ms ease-out; }
+fieldset.kind-pills label:hover span { background: var(--fill-2); }
+fieldset.kind-pills input:checked + span { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+fieldset.kind-pills input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.row > label.chapter-no { flex: 0 0 8.5rem; min-width: 0; }
+.row.class-subject > label { min-width: 210px; }  /* side by side on wide screens, stacked on phones */
+/* the student's dashboard: newest study material beside the chat */
+/* .side already spaces its cards */
+.dash-materials { list-style: none; margin: 0 0 .6rem; padding: 0; }
+.dash-materials li { display: flex; flex-direction: column; gap: .2rem; padding: .55rem 0; border-top: 1px solid var(--sep); font-size: .95rem; }
+.dash-materials li:first-child { border-top: 0; }
+.dash-materials .dm-title { font-weight: 500; overflow-wrap: anywhere; }
+.dash-materials .dm-actions { display: flex; gap: .9rem; font-size: .88rem; }
+.dash-materials .dm-actions a, .dash-materials button.link { font-size: .88rem; }
+
+/* ---------------------------------------------------------- Create Class: the subjects added, with Add and Delete */
+fieldset.subjects-picker { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: .55rem; }
+fieldset.subjects-picker legend { padding: 0; margin-bottom: .35rem; font-size: .85rem; font-weight: 500; color: var(--label-2); }
+fieldset.subjects-picker .inline { flex-wrap: nowrap; }
+fieldset.subjects-picker .inline > select, fieldset.subjects-picker .inline > input { flex: 1; min-width: 0; }
+fieldset.subjects-picker .inline > button { flex: none; min-width: 5.5rem; }
+fieldset.subjects-picker .hint { margin: 0; font-size: .8rem; }
 
 /* ---------------------------------------------------------- add students from a sheet */
 .button-link { display: inline-block; padding: .5rem 1rem; border-radius: 980px; background: var(--fill); color: var(--label);

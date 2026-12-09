@@ -12,6 +12,7 @@ import re
 from typing import Iterator
 
 import analytics
+import materials
 from database import rows, uid
 
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -171,9 +172,18 @@ def _claude_complete(messages: list[dict], max_tokens: int) -> str | None:
 
 # ---------------------------------------------------------------- public API
 
-def _with_context(messages: list[dict]) -> list[dict]:
-    """Fresh learner snapshot as an operator note after the latest student turn."""
-    return messages + [{"role": "system", "content": CONTEXT_HEADER + analytics.learner_context()}]
+def _with_context(messages: list[dict], query: str | None = None) -> list[dict]:
+    """Fresh learner snapshot as an operator note after the latest student turn, and, given the
+    student's message, the matching passages of their teachers' study material."""
+    out = messages + [{"role": "system", "content": CONTEXT_HEADER + analytics.learner_context()}]
+    if query:
+        try:
+            notes = materials.context_for(uid(), query)
+        except Exception:  # the reply matters more than the extra context
+            notes = ""
+        if notes:
+            out.append({"role": "system", "content": notes})
+    return out
 
 
 def stream_reply(user_text: str) -> Iterator[str]:
@@ -183,7 +193,7 @@ def stream_reply(user_text: str) -> Iterator[str]:
     if p == "offline":
         yield offline_reply(user_text)
         return
-    messages = _with_context(_history())
+    messages = _with_context(_history(), user_text)
     produced = False
     try:
         for chunk in (_groq_stream if p == "groq" else _claude_stream)(messages):
@@ -195,16 +205,17 @@ def stream_reply(user_text: str) -> Iterator[str]:
         yield ("\n\n" if produced else "") + offline_reply(user_text)
 
 
-def complete(prompt: str, max_tokens: int = 8000, context: bool = True) -> str | None:
+def complete(prompt: str, max_tokens: int = 8000, context: bool = True, query: str | None = None) -> str | None:
     """One-shot generation for plans/discussion help. None when offline or on error.
-    context=False leaves out the learner snapshot (for things shared with the whole class)."""
+    context=False leaves out the learner snapshot (for things shared with the whole class).
+    query: also hand over the passages of the student's study material that match it."""
     global _last_error
     p = provider()
     if p == "offline":
         return None
     messages = [{"role": "user", "content": prompt}]
     if context:
-        messages = _with_context(messages)
+        messages = _with_context(messages, query)
     try:
         text = _groq_complete(messages, max_tokens) if p == "groq" else _claude_complete(messages, max_tokens)
         _last_error = None
