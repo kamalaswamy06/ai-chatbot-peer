@@ -1,14 +1,8 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head.html" %}
   <title>Peer · your study assistant</title>
-  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 <div class="shell">
@@ -42,6 +36,17 @@
   </div>
 </aside>
 
+<!-- iPhone: navigation bar. Clear at the top of a page; glass with the page title once the large title scrolls under it. -->
+<header class="navbar" id="navbar">
+  <div class="nb-side">
+    <select id="class-switch-m" class="class-switch-select" data-role="teacher" aria-label="Switch class"></select>
+  </div>
+  <p class="nb-title" id="nb-title" aria-hidden="true"></p>
+  <div class="nb-side nb-right">
+    <button type="button" class="nb-avatar" id="nb-avatar" aria-label="About you"><span data-initials></span></button>
+  </div>
+</header>
+
 <main>
   <!-- CHAT: academic queries, guidance, motivation, 24/7 support -->
   <section id="tab-chat" class="tab">
@@ -53,7 +58,7 @@
       <div class="chat-main">
         <div id="messages" class="messages" aria-live="polite"></div>
         <form id="chat-form" class="composer">
-          <textarea id="chat-input" rows="2" placeholder="Type a question, paste a problem, or tell me what's due…" required></textarea>
+          <textarea id="chat-input" rows="2" enterkeyhint="send" placeholder="Type a question, paste a problem, or tell me what's due…" data-phone-placeholder="Ask Peer anything" required></textarea>
           <button type="submit" class="primary" id="send-btn">Send</button>
         </form>
         <div class="chips">
@@ -477,9 +482,61 @@
         </form>
       </div>
     </div>
+    <!-- iPhone: the sidebar's account footer lives here (and in More) -->
+    <div class="phone-only narrow account-section">
+      <p class="group-title">Account</p>
+      <ul class="ios-list">
+        <li class="account-row"><span class="avatar" data-initials aria-hidden="true"></span>
+          <span class="row-text"><b data-me-name></b><small data-me-class></small></span></li>
+      </ul>
+      <ul class="ios-list signout-list">
+        <li><button type="button" class="signout-row" data-logout>Sign out</button></li>
+      </ul>
+    </div>
   </section>
 </main>
 </div>
+
+<!-- iPhone: tab bar. Students: four tabs and More; teachers: five tabs. -->
+<nav class="tabbar" id="tabbar" aria-label="Sections">
+  <button type="button" data-tab="chat" data-role="student"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5h16A1.5 1.5 0 0 1 21.5 6v9.5A1.5 1.5 0 0 1 20 17h-9.5l-4.5 3.5V17H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5z"/><path d="M7.5 9.5h9M7.5 12.5h5.5"/></svg><span>Talk</span></button>
+  <button type="button" data-tab="planner" data-role="student"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4"/><path d="m8.8 14.6 2.1 2.1 4.3-4.3"/></svg><span>Plan</span></button>
+  <button type="button" data-tab="focus" data-role="student"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.2" r="8"/><path d="M12 9.2v4l2.6 2.4M9.5 2.5h5M19.2 5.8l1.3-1.3"/></svg><span>Focus</span></button>
+  <button type="button" data-tab="progress" data-role="student"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5h17"/><path d="M7 17v-5M12 17V6.5M17 17V10"/></svg><span>Progress</span></button>
+  <button type="button" data-tab="class" data-role="teacher"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.3"/><path d="M2.8 19.5c.6-3.3 3-5.1 6.2-5.1s5.6 1.8 6.2 5.1"/><path d="M15.8 4.9a3.2 3.2 0 0 1 0 6.2M17.9 14.6c1.7.7 2.8 2.3 3.2 4.9"/></svg><span>Class</span></button>
+  <button type="button" data-tab="material" data-role="teacher"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2.8H7A2.2 2.2 0 0 0 4.8 5v14A2.2 2.2 0 0 0 7 21.2h10a2.2 2.2 0 0 0 2.2-2.2V8z"/><path d="M14 2.8V8h5.2"/><path d="M12 17.6v-6.2M9.4 14 12 11.4 14.6 14"/></svg><span>Material</span></button>
+  <button type="button" data-tab="tasks" data-role="teacher"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6.5h10.5M10 12h10.5M10 17.5h10.5"/><path d="m3.5 6.6 1.4 1.4 2.4-2.6M3.5 12.1l1.4 1.4 2.4-2.6M3.5 17.6 4.9 19l2.4-2.6"/></svg><span>Tasks</span></button>
+  <button type="button" data-tab="discuss" data-role="teacher"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h10A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h-1A1.5 1.5 0 0 1 3 11.5z"/><path d="M19 9h.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H19v3l-3.5-3H11a1.5 1.5 0 0 1-1.5-1.5V16"/></svg><span>Group</span></button>
+  <button type="button" data-tab="profile" data-role="teacher"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><circle cx="12" cy="10" r="3.2"/><path d="M6.3 18.7c1.3-2 3.3-3.1 5.7-3.1s4.4 1.1 5.7 3.1"/></svg><span>You</span></button>
+  <button type="button" data-more data-role="student" aria-haspopup="dialog" aria-controls="more-sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M7.8 12h.01M12 12h.01M16.2 12h.01" stroke-width="2.6"/></svg><span>More</span></button>
+</nav>
+
+<!-- iPhone: the More sheet (students): the rest of the sections and the account. Drag down or tap outside to close. -->
+<div class="sheet-backdrop" id="more-backdrop"></div>
+<section class="sheet" id="more-sheet" role="dialog" aria-modal="true" aria-labelledby="more-title" tabindex="-1" inert>
+  <div class="grabber" aria-hidden="true"></div>
+  <header class="sheet-head">
+    <span></span>
+    <h2 id="more-title">More</h2>
+    <button type="button" class="sheet-done" data-close>Done</button>
+  </header>
+  <ul class="ios-list">
+    <li><button type="button" data-tab="discuss"><span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h10A1.5 1.5 0 0 1 16 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3h-1A1.5 1.5 0 0 1 3 11.5z"/><path d="M19 9h.5a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H19v3l-3.5-3H11a1.5 1.5 0 0 1-1.5-1.5V16"/></svg></span>
+      <span class="row-text"><b>Study group</b><small>Questions and answers with your class</small></span><span class="chev" aria-hidden="true"></span></button></li>
+    <li><button type="button" data-tab="resources"><span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 6.5C10.3 5.2 8 4.5 4.5 4.5h-1v14h1c3.5 0 5.8.7 7.5 2 1.7-1.3 4-2 7.5-2h1v-14h-1c-3.5 0-5.8.7-7.5 2z"/><path d="M12 6.5v14"/></svg></span>
+      <span class="row-text"><b>Reading list</b><small>Study material from your teachers</small></span><span class="chev" aria-hidden="true"></span></button></li>
+    <li><button type="button" data-tab="profile"><span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><circle cx="12" cy="10" r="3.2"/><path d="M6.3 18.7c1.3-2 3.3-3.1 5.7-3.1s4.4 1.1 5.7 3.1"/></svg></span>
+      <span class="row-text"><b>About you</b><small>Your goals, how you learn, password</small></span><span class="chev" aria-hidden="true"></span></button></li>
+  </ul>
+  <p class="group-title">Account</p>
+  <ul class="ios-list">
+    <li class="account-row"><span class="avatar" data-initials aria-hidden="true"></span>
+      <span class="row-text"><b data-me-name></b><small data-me-class></small></span></li>
+  </ul>
+  <ul class="ios-list signout-list">
+    <li><button type="button" class="signout-row" data-logout>Sign out</button></li>
+  </ul>
+</section>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <!-- Peer's notes to students: on opening Peer, and when work is submitted or ticked off -->

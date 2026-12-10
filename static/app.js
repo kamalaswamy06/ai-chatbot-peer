@@ -5,13 +5,21 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// Signed out: back to this person's own sign-in page (students and teachers each have one).
+// The role is remembered, so an app opened from the Home Screen after the session ran out lands on the right page.
+function signInPage() {
+  let role = ME && ME.user ? ME.user.role : null;
+  try { role = role || localStorage.getItem("peer-role"); } catch {}
+  return role === "student" || role === "teacher" ? `/login/${role}` : "/login";
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || "GET",
     headers: opts.body ? { "Content-Type": "application/json" } : {},
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  if (res.status === 401) { location.href = "/login"; throw new Error("signed out"); }
+  if (res.status === 401) { location.href = signInPage(); throw new Error("signed out"); }
   if (!res.ok) {
     let msg = res.statusText;
     try { msg = (await res.json()).error || msg; } catch {}
@@ -71,6 +79,43 @@ $("#peer-note .pn-help").addEventListener("click", () => { const t = $("#peer-no
 $("#peer-note").addEventListener("mouseenter", () => clearTimeout(peerNote._t));
 $("#peer-note").addEventListener("mouseleave", () => { peerNote._t = setTimeout(hideNote, 3000); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#peer-note").classList.contains("show")) hideNote(); });
+// iPhone: swipe the note up to put it away, like a notification banner. It follows the finger;
+// pulled down, it rubber-bands. Let go most of the way up (or flick) and it's gone; otherwise it settles back.
+(function swipeAway(box) {
+  let s = null;
+  box.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.button !== 0 || !box.classList.contains("show") || e.target.closest("a, button")) return;
+    s = { id: e.pointerId, y0: e.clientY, on: false, d: 0, last: [e.timeStamp, e.clientY], prev: [e.timeStamp, e.clientY] };
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    if (!s.on) {
+      if (Math.abs(e.clientY - s.y0) < 10) return;
+      s.on = true;
+      s.y0 = e.clientY;
+      box.setPointerCapture(e.pointerId);
+      box.style.transition = "none";
+      clearTimeout(peerNote._t);
+    }
+    const d = e.clientY - s.y0, h = box.offsetHeight;
+    s.d = d;
+    s.prev = s.last;
+    s.last = [e.timeStamp, e.clientY];
+    box.style.transform = `translateY(${d <= 0 ? d : (1 - 1 / (d * 0.55 / h + 1)) * h}px)`;
+  });
+  const end = (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    const st = s;
+    s = null;
+    if (!st.on) return;
+    const v = st.last[0] > st.prev[0] ? (st.last[1] - st.prev[1]) / (st.last[0] - st.prev[0]) : 0;  // px per ms, negative is up
+    box.style.transform = box.style.transition = "";
+    if (e.type !== "pointercancel" && (v < -0.4 || st.d < -box.offsetHeight * 0.3)) hideNote();
+    else peerNote._t = setTimeout(hideNote, 4000);
+  };
+  box.addEventListener("pointerup", end);
+  box.addEventListener("pointercancel", end);
+})($("#peer-note"));
 
 // Each time a student opens Peer (not on a quick reload), and when they come back after a long break
 async function welcomeNote(backSeconds) {
@@ -196,11 +241,8 @@ function showTab(name, sub) {
   const btn = $(`.tabs button[data-tab="${name}"]`);
   if (!btn || btn.hidden) name = isTeacher() ? "class" : "chat";
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  if (matchMedia("(max-width: 900px)").matches) {  // phone: keep the selected tab visible in the scrolling bar
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    $(`.tabs button[data-tab="${name}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduce ? "auto" : "smooth" });
-  }
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
+  syncPhoneChrome(name);
   ({ planner: loadTasks, focus: () => { loadDashboard(); loadScreen(); }, progress: loadProgress, discuss: loadDiscussions, resources: () => { loadStudentMaterials(); loadResources(); },
      profile: loadProfile, chat: () => { loadDashboard(); loadDashMaterials(); }, class: loadRoster, material: loadMaterialTab }[name] || (() => {}))();
   if (SUB_DEFAULT[name]) showSub(name, sub || currentSub[name]);
@@ -313,9 +355,11 @@ function applyRole() {
   $$(".tabs button").forEach((b) => { if (!b.hidden) b.querySelector(".n").textContent = String(++n).padStart(2, "0"); });
   $("#me-name").textContent = ME.user.name;
   $("#me-class").textContent = ME.cls && !isTeacher() ? ME.cls.name : "";
+  fillAccount();
   if (isTeacher()) {
-    $("#class-switch").innerHTML = (ME.classes || []).map((c) =>
+    const options = (ME.classes || []).map((c) =>
       `<option value="${c.id}" ${ME.cls && c.id === ME.cls.id ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    $$("#class-switch, #class-switch-m").forEach((sel) => { sel.innerHTML = options; });  // sidebar, and the iPhone navigation bar
     // Create Class: the teacher can't make a class they already have
     const have = new Set((ME.classes || []).map((c) => c.name));
     $$('#new-class-form select[name="name"] option').forEach((o) => {
@@ -328,17 +372,145 @@ function applyRole() {
   }
 }
 
-$("#class-switch").addEventListener("change", async (e) => {
+$$("#class-switch, #class-switch-m").forEach((sel) => sel.addEventListener("change", async (e) => {
   await api(`/api/teacher/classes/${e.target.value}/switch`, { method: "POST" });
   location.hash = "#class/classes";
   location.reload();
-});
+}));
 
-$("#logout-btn").addEventListener("click", async () => {
+async function signOut() {
+  const page = signInPage();
   await api("/api/auth/logout", { method: "POST" });
-  location.href = "/login";
-});
+  location.href = page;
+}
+$$("#logout-btn, [data-logout]").forEach((b) => b.addEventListener("click", signOut));
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// name, initials and class: the iPhone avatar, the More sheet and the account rows in About you
+function fillAccount() {
+  const name = (ME.user.name || "").trim();
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase() || "?";
+  const cls = isTeacher() ? (ME.cls ? `Teacher · viewing ${ME.cls.name}` : "Teacher") : (ME.cls ? ME.cls.name : "Student");
+  $$("[data-initials]").forEach((el) => { el.textContent = initials; });
+  $$("[data-me-name]").forEach((el) => { el.textContent = name; });
+  $$("[data-me-class]").forEach((el) => { el.textContent = cls; });
+}
+
+// ------------------------------------------------------------ iPhone: navigation bar, tab bar, More sheet
+const MORE_TABS = ["discuss", "resources", "profile"];  // students reach these from More
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function syncPhoneChrome(name) {
+  const more = $("#tabbar [data-more]");
+  $$("#tabbar [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  more.classList.toggle("active", !isTeacher() && MORE_TABS.includes(name));
+  $$("#tabbar button, #more-sheet [data-tab]").forEach((b) => {
+    const here = b.classList.contains("active") || b.dataset.tab === name;
+    if (here) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  navbarState();
+}
+
+// iOS: the navigation bar is clear over the large title; once the title scrolls under it,
+// the bar turns to glass and shows the title small in the middle.
+function navbarState() {
+  const nav = $("#navbar"), h1 = $(".tab.active .page-head h1");
+  if (!nav.offsetHeight || !h1) return;  // not on a phone
+  const under = h1.getBoundingClientRect().bottom < nav.getBoundingClientRect().bottom;
+  if (under) $("#nb-title").textContent = h1.textContent;
+  nav.classList.toggle("scrolled", under);
+}
+let navbarFrame = 0;
+addEventListener("scroll", () => {
+  if (!navbarFrame) navbarFrame = requestAnimationFrame(() => { navbarFrame = 0; navbarState(); });
+}, { passive: true });
+addEventListener("resize", navbarState, { passive: true });
+
+function goTab(name) {
+  showTab(name);
+  scrollTo({ top: 0, behavior: "instant" });
+  navbarState();
+}
+$$("#tabbar [data-tab]").forEach((b) => b.addEventListener("click", () => {
+  // tapping the tab you're on scrolls back to the top, as on iPhone
+  if (b.classList.contains("active")) scrollTo({ top: 0, behavior: reduceMotion() ? "instant" : "smooth" });
+  else goTab(b.dataset.tab);
+}));
+$("#nb-avatar").addEventListener("click", () => goTab("profile"));
+
+// The More sheet: slides up on a spring; tap Done or outside, press Escape, or drag it down to close.
+// It can be grabbed mid-animation, and it follows the finger 1:1 (rubber-banding if pulled up).
+const sheet = $("#more-sheet"), backdrop = $("#more-backdrop");
+let sheetOpener = null;
+function openMore() {
+  sheetOpener = document.activeElement;
+  sheet.style.transform = sheet.style.transition = "";
+  sheet.inert = false;
+  sheet.classList.add("open");
+  backdrop.classList.add("open");
+  $(".shell").inert = $("#tabbar").inert = true;
+  // scroll the list when it doesn't fit (a phone on its side); otherwise drag from anywhere
+  sheet.style.touchAction = sheet.scrollHeight > sheet.clientHeight + 1 ? "pan-y" : "none";
+  sheet.focus({ preventScroll: true });
+}
+function closeMore() {
+  if (!sheet.classList.contains("open")) return;
+  sheet.style.transform = sheet.style.transition = "";
+  sheet.classList.remove("open");
+  backdrop.classList.remove("open");
+  sheet.inert = true;
+  $(".shell").inert = $("#tabbar").inert = false;
+  if (sheetOpener && sheetOpener.isConnected) sheetOpener.focus({ preventScroll: true });
+}
+$("#tabbar [data-more]").addEventListener("click", openMore);
+$("[data-close]", sheet).addEventListener("click", closeMore);
+backdrop.addEventListener("click", closeMore);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && sheet.classList.contains("open")) closeMore(); });
+$$("[data-tab]", sheet).forEach((b) => b.addEventListener("click", () => { closeMore(); goTab(b.dataset.tab); }));
+
+let drag = null;
+sheet.addEventListener("pointerdown", (e) => {
+  sheet.dragged = false;
+  if (e.button !== 0 || !sheet.classList.contains("open")) return;
+  drag = { id: e.pointerId, y0: e.clientY, dy: 0, active: false, samples: [[e.timeStamp, e.clientY]] };
+});
+sheet.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.active) {
+    if (Math.abs(e.clientY - drag.y0) < 10) return;  // still a tap
+    drag.active = true;
+    drag.y0 = e.clientY;  // track from here, so the sheet doesn't jump by the threshold
+    sheet.setPointerCapture(e.pointerId);
+    // pick it up where it is, even mid-animation
+    const t = getComputedStyle(sheet).transform;
+    const now = t && t !== "none" ? new DOMMatrix(t).m42 : 0;
+    drag.base = now > 0 ? now : 0;
+    sheet.style.transition = "none";
+  }
+  const h = sheet.offsetHeight, dy = drag.base + e.clientY - drag.y0;
+  drag.dy = dy;
+  const y = dy >= 0 ? dy : -(1 - 1 / (-dy * 0.55 / h + 1)) * h;  // pulled up: rubber band
+  sheet.style.transform = `translateY(${y}px)`;
+  drag.samples.push([e.timeStamp, e.clientY]);
+  if (drag.samples.length > 5) drag.samples.shift();
+});
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  if (!d.active) return;
+  sheet.dragged = true;  // not a tap on the row under the finger
+  const [t0, y0] = d.samples[0], [t1, y1] = d.samples[d.samples.length - 1];
+  const v = t1 > t0 ? (y1 - y0) / (t1 - t0) : 0;  // px per ms, positive is down
+  const h = sheet.offsetHeight;
+  if (e.type !== "pointercancel" && (v > 0.5 || (d.dy > h * 0.3 && v > -0.2))) closeMore();  // a flick, or most of the way down
+  else sheet.style.transform = sheet.style.transition = "";  // spring back
+}
+sheet.addEventListener("pointerup", endDrag);
+sheet.addEventListener("pointercancel", endDrag);
+sheet.addEventListener("click", (e) => {
+  if (sheet.dragged) { e.stopPropagation(); e.preventDefault(); sheet.dragged = false; }
+}, true);
 
 // ------------------------------------------------------------ status
 async function loadStatus() {
@@ -419,11 +591,28 @@ $("#chat-form").addEventListener("submit", (e) => {
   const t = $("#chat-input");
   const text = t.value;
   t.value = "";
+  growChat();
   sendChat(text);
 });
 $("#chat-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); }
 });
+// iPhone: the box starts one line tall and grows with what you type (up to about five lines), like Messages
+const PHONE = matchMedia("(max-width: 760px)");
+function growChat() {
+  const t = $("#chat-input");
+  t.style.height = "";
+  if (PHONE.matches && t.value) t.style.height = `${Math.min(t.scrollHeight + 2, 150)}px`;
+}
+function phonePlaceholder() {
+  const t = $("#chat-input");
+  t.dataset.deskPlaceholder ??= t.placeholder;
+  t.placeholder = PHONE.matches ? t.dataset.phonePlaceholder : t.dataset.deskPlaceholder;
+  growChat();
+}
+$("#chat-input").addEventListener("input", growChat);
+PHONE.addEventListener("change", phonePlaceholder);
+phonePlaceholder();
 $$(".chip").forEach((c) => c.addEventListener("click", () => sendChat(c.dataset.prompt)));
 
 // ------------------------------------------------------------ dashboard (sidebar, focus tab)
@@ -575,7 +764,7 @@ $("#task-list").addEventListener("submit", async (e) => {
   btn.disabled = true;
   try {
     const res = await fetch(`/api/tasks/${form.dataset.key}/submit`, { method: "POST", body: new FormData(form) });
-    if (res.status === 401) { location.href = "/login"; return; }
+    if (res.status === 401) { location.href = signInPage(); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "That didn't go through. Try again.");
     // praise when it's on time; kind, guilt-free words when it's late
@@ -1244,7 +1433,7 @@ $("#material-form").addEventListener("submit", async (e) => {
   btn.textContent = "Uploading…";
   try {
     const res = await fetch("/api/teacher/materials", { method: "POST", body: new FormData(form) });
-    if (res.status === 401) { location.href = "/login"; return; }
+    if (res.status === 401) { location.href = signInPage(); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "That didn't upload. Try again.");
     // ready for the next file: same class, subject and kind, the next chapter number
@@ -1284,6 +1473,7 @@ $("#profile-form").addEventListener("submit", async (e) => {
   const p = await api("/api/profile", { method: "POST", body: formData(e.target) });
   ME.user.name = p.name;
   $("#me-name").textContent = p.name;
+  fillAccount();
   toast("Saved. Thanks, that helps.");
 });
 $("#password-form").addEventListener("submit", async (e) => {
@@ -1425,7 +1615,7 @@ async function runImport(confirm) {
   fd.append("file", importFile);
   if (confirm) fd.append("confirm", "1");
   const res = await fetch("/api/class/students/import", { method: "POST", body: fd });
-  if (res.status === 401) { location.href = "/login"; return null; }
+  if (res.status === 401) { location.href = signInPage(); return null; }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { toast(data.error || "That sheet couldn't be read."); return null; }
   return data;
@@ -1545,7 +1735,7 @@ function showPasswordGate() {
   });
 }
 
-const joinLink = () => `${location.origin}/login?code=${ME.cls.code}`;
+const joinLink = () => `${location.origin}/login/student?code=${ME.cls.code}`;
 $("#copy-link-btn").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(joinLink()); toast("Link copied. Paste it into your class group."); }
   catch { prompt("Copy this link:", joinLink()); }
@@ -1781,6 +1971,7 @@ document.addEventListener("touchstart", () => {}, { passive: true });  // lets i
 (async function boot() {
   $("#today-date").textContent = new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   ME = await api("/api/me");
+  try { localStorage.setItem("peer-role", ME.user.role); } catch {}
   if (ME.user.must_change_password) showPasswordGate();  // accounts a teacher created: pick your own password first
   applyRole();
   renderSubjects();

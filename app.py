@@ -6,6 +6,7 @@ Demo class:     python app.py --demo   (creates a sample class with a teacher an
 from __future__ import annotations
 
 import io
+import json
 import os
 import random
 import secrets
@@ -13,6 +14,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 ENV_PATH = Path(__file__).with_name(".env")
 
@@ -173,9 +175,35 @@ def index():
 
 @app.get("/login")
 def login_page():
+    """Choose: student or teacher. An old join link (/login?code=...) goes straight to the student page."""
     if current_user():
         return redirect("/")
-    return render_template("login.html")
+    if request.args.get("code"):
+        return redirect("/login/student?code=" + quote(request.args["code"][:12]))
+    return render_template("login.html", portal=None)
+
+
+@app.get("/login/<portal>")
+def portal_page(portal: str):
+    """Separate sign-in pages: students (sign in, join a class) and teachers (sign in, create an account)."""
+    if portal not in ("student", "teacher"):
+        abort(404)
+    if current_user():
+        return redirect("/")
+    return render_template("login.html", portal=portal)
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    """Lets phones install Peer from the browser (Add to Home Screen): full screen, with its own icon."""
+    data = {
+        "name": "Peer · your study assistant", "short_name": "Peer", "start_url": "/", "scope": "/",
+        "display": "standalone", "background_color": "#f5f5f7", "theme_color": "#f5f5f7",
+        "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+    }
+    return Response(json.dumps(data), mimetype="application/manifest+json")
 
 
 @app.get("/api/me")

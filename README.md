@@ -22,6 +22,46 @@ python app.py
 Open http://127.0.0.1:5000. All settings go in the [.env](.env) file next to `app.py`.
 Restart the app after editing it.
 
+## Signing in: one page for students, one for teachers
+
+- **http://127.0.0.1:5000/login** is the welcome page: *Continue as* **Student** or **Teacher**.
+- **/login/student**: *Sign in*, or *Join a class* with the code from the teacher. A join link
+  (`/login/student?code=K7M2QX`, from *Class → Invite Students*) opens *Join a class* with the code filled
+  in. Older links (`/login?code=...`) still work.
+- **/login/teacher**: *Sign in*, or *Create account*.
+- Each page signs in only its own kind of account. A student on the teacher page (or the other way
+  round) is told so, with a link to the right page that keeps the ID they typed. A wrong password never
+  reveals which kind of account an ID is.
+- Signing out, or a session running out, goes back to that person's own sign-in page.
+
+## On a phone: laid out like an iPhone app
+
+Below 761 pixels wide (any phone), Peer looks and behaves like an iOS app:
+
+- **Tab bar** at the bottom. Students: *Talk, Plan, Focus, Progress* and *More* (a sheet with Study group,
+  Reading list, About you and Sign out). Teachers: *Class, Material, Tasks, Group, You*. Tapping the tab
+  you're on scrolls back to the top.
+- **Navigation bar** on top: clear over each page's large title, turning to frosted glass with the title
+  small in the middle once you scroll. Your initials on the right open *About you*; teachers switch class
+  from the menu on the left.
+- **The More sheet** slides up on a spring. Close it with *Done*, by tapping outside, with Escape, or by
+  dragging it down (it follows your finger, and can be caught mid-animation).
+- **Peer's notes** come down from the top like a notification banner; swipe one up to put it away.
+- **Talk** fills the screen like Messages: the box starts one line tall, grows as you type, and the
+  keyboard's return key says *Send*.
+- Colours as in iPhone apps: black, white and grey, with blue for everything you press (filled
+  buttons, grey buttons with blue labels, links, switches, the selected tab, your chat bubbles).
+- Inset grouped cards, 44-point touch targets, 16 px text in fields (so iOS doesn't zoom), and room left
+  for the notch and the home indicator.
+- **iPad and small laptops** (761–1024 px): a slimmer sidebar and one column of content.
+- It follows the phone's settings: Dark Mode, Reduce Motion (slides become fades), Reduce Transparency
+  (no glass) and Increase Contrast.
+
+**Add to Home Screen:** open Peer in Safari on an iPhone, tap *Share → Add to Home Screen*. It then opens
+full screen with its own icon, like an app (Android Chrome: *Install app*, which also needs HTTPS). The
+phone has to reach Peer at a real address: `127.0.0.1` only works on the computer running it, so put Peer
+online first.
+
 ## Accounts and classes
 
 **Teacher menu:** Class, Upload Study Material, Tasks / Homework, Study group, About you. *Class* has three sub-tabs:
@@ -34,11 +74,11 @@ papers the teacher handles, in all their classes, grouped by class (every task n
 that paper's class, and Peer then shows that class), **Track Submissions**, **Review and Assign Marks**,
 and **Consolidated Mark Sheet**. Links can open a sub-tab directly, e.g. `/#tasks/consolidated`.
 
-- **Teacher:** on the sign-in page choose *I'm a teacher* and create an account (name, email,
+- **Teacher:** on the welcome page choose *Teacher*, then *Create account* (name, email,
   password). Peer then opens *Class → Create Class*: pick the **Class** (BBA, BCA, BCA (AI & ML),
   B.Com (Regular), B.Com (BDA) or B.Com (A&F)) and the **Semester** (I to VI), then add the
   **Subjects** you teach there, and you get a six-letter **class code**. *Class → Invite Students* shows the code and a join link to send to students.
-- **Student:** choose *Join a class* and enter the code, your name, your email or student ID, and a password.
+- **Student:** on the welcome page choose *Student*, then *Join a class* and enter the code, your name, your email or student ID, and a password.
 - **Adding a whole class from Excel:** *Class → Invite Students → Add students from an Excel sheet*.
   Upload an `.xlsx` (or `.csv`) with one student per row: name and email or student ID / USN, plus an
   optional password column (*Download template* shows the layout; a sheet without a header row is read
@@ -363,7 +403,8 @@ All risk thresholds are in `THRESHOLDS` at the top of [analytics.py](analytics.p
 | `guides.py` | Study material for a teacher's task: topics from Groq (kept per task), links to free material |
 | `materials.py` | Teachers' uploaded study material: text from PDFs and PowerPoints, and the passages Peer gets for each question |
 | `extension/` | Optional Peer Focus browser extension (not offered in the app): site list, time counting, popup |
-| `templates/index.html`, `static/` | Single-page interface |
+| `templates/index.html`, `static/` | Single-page interface (sidebar on computers and iPads; tab bar, navigation bar and More sheet on phones) |
+| `templates/login.html`, `templates/_head.html` | The welcome page and the student and teacher sign-in pages; the shared `<head>` (Home Screen icon, safe areas) |
 
 ## Research and privacy notes
 

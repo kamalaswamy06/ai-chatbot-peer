@@ -226,8 +226,14 @@ def login():
     if not u or not check_password_hash(u["password_hash"], d.get("password") or ""):
         _failures.setdefault(addr, []).append(time.time())
         abort(400, "That email/ID and password don't match.")
+    # students and teachers each have their own sign-in page (/login/student, /login/teacher)
+    role = d.get("role")
+    if role in ("student", "teacher") and u["role"] != role:
+        other = "teacher" if role == "student" else "student"
+        return jsonify(error=f"This is a {other} account. Use the {other} sign-in instead.",
+                       switch=f"/login/{other}", login=u["login"]), 400
     _sign_in(u["id"])
-    return jsonify(ok=True)
+    return jsonify(ok=True, role=u["role"])
 
 
 @bp.post("/api/auth/logout")

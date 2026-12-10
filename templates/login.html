@@ -1,69 +1,111 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · Peer</title>
-  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% include "_head.html" %}
+  <title>{% if portal == "student" %}Student sign-in · Peer{% elif portal == "teacher" %}Teacher sign-in · Peer{% else %}Peer · your study assistant{% endif %}</title>
 </head>
 <body class="auth-page">
-<div class="auth">
-  <div class="auth-intro">
-    <span class="brand-name">Peer</span>
-    <span class="brand-sub">your study assistant</span>
-    <p>Ask questions any time, keep track of homework, and see what the rest of your class has coming up.</p>
+<main class="auth" data-portal="{{ portal or '' }}">
+{% if not portal %}
+  <!-- Welcome: students and teachers each have their own sign-in -->
+  <div class="welcome">
+    <img class="app-icon" src="{{ url_for('static', filename='icon-192.png') }}" alt="" width="84" height="84">
+    <h1>Peer</h1>
+    <p class="welcome-sub">your study assistant</p>
+    <p class="welcome-pitch">Ask questions any time, keep track of homework, and see what your class has coming up.</p>
+  </div>
+  <p class="group-title">Continue as</p>
+  <ul class="ios-list portal-list">
+    <li><a href="/login/student">
+      <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.5 9.2 12 4.5l9.5 4.7L12 14z"/><path d="M6.5 11.4v4.4c0 1.5 2.5 3 5.5 3s5.5-1.5 5.5-3v-4.4"/><path d="M21.5 9.2v5.3"/></svg></span>
+      <span class="row-text"><b>Student</b><small>Sign in, or join your class</small></span>
+      <span class="chev" aria-hidden="true"></span></a></li>
+    <li><a href="/login/teacher">
+      <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20.5 12 16l3.5 4.5"/><path d="M7 8.5h6M7 11.5h9"/></svg></span>
+      <span class="row-text"><b>Teacher</b><small>Sign in, or create an account</small></span>
+      <span class="chev" aria-hidden="true"></span></a></li>
+  </ul>
+  <p class="group-foot">Teachers set up classes and share study material. Students join with the code their teacher gives them.</p>
+{% else %}
+  <nav class="auth-nav"><a class="back" href="/login"><span class="back-chev" aria-hidden="true"></span>Peer</a></nav>
+  <header class="auth-head">
+    <h1>{{ "Student" if portal == "student" else "Teacher" }}</h1>
+    <p>{{ "Sign in to Peer, or join your class with the code from your teacher." if portal == "student"
+          else "Sign in to set up classes, post tasks, upload study material and see how your students are doing." }}</p>
+  </header>
+
+  <div class="segmented" role="tablist" aria-label="Sign in or create an account">
+    <button type="button" role="tab" data-form="signin" class="active" aria-selected="true">Sign in</button>
+    <button type="button" role="tab" data-form="{{ 'join' if portal == 'student' else 'create' }}" aria-selected="false">{{ "Join a class" if portal == "student" else "Create account" }}</button>
   </div>
 
-  <div class="panel auth-box">
-    <div class="auth-tabs" role="tablist">
-      <button data-form="signin" class="active">Sign in</button>
-      <button data-form="student">Join a class</button>
-      <button data-form="teacher">I'm a teacher</button>
+  <form id="signin" class="auth-form active" novalidate>
+    <div class="ios-group">
+      <label class="ios-field"><span>{{ "ID or email" if portal == "student" else "Email" }}</span>
+        <input name="login" autocomplete="username" required autocapitalize="none" spellcheck="false"
+               placeholder="{{ 'Student ID or email' if portal == 'student' else 'you@school.edu' }}"></label>
+      <label class="ios-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required placeholder="Required"></label>
     </div>
+    <button class="primary big">Sign in</button>
+    {% if portal == "student" %}<p class="group-foot">Got a sign-in slip from your teacher? You've already been added: sign in with the ID and password on the slip.</p>{% endif %}
+  </form>
 
-    <form id="signin" class="form auth-form active">
-      <label>Email or student ID<input name="login" autocomplete="username" required autofocus></label>
-      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="primary">Sign in</button>
-    </form>
+  {% if portal == "student" %}
+  <form id="join" class="auth-form" novalidate>
+    <p class="group-title">Your class</p>
+    <div class="ios-group">
+      <label class="ios-field"><span>Class code</span><input name="class_code" required placeholder="K7M2QX" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="6" class="code-input"></label>
+    </div>
+    <p class="group-title">You</p>
+    <div class="ios-group">
+      <label class="ios-field"><span>Name</span><input name="name" autocomplete="name" required placeholder="Your name"></label>
+      <label class="ios-field"><span>ID or email</span><input name="login" autocomplete="username" required autocapitalize="none" spellcheck="false" placeholder="Student ID or email"></label>
+      <label class="ios-field"><span>Password</span><input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label>
+    </div>
+    <button class="primary big">Join the class</button>
+  </form>
+  {% else %}
+  <form id="create" class="auth-form" novalidate>
+    <div class="ios-group">
+      <label class="ios-field"><span>Name</span><input name="name" autocomplete="name" required placeholder="Ms Nair"></label>
+      <label class="ios-field"><span>Email</span><input name="login" type="email" autocomplete="username" required autocapitalize="none" spellcheck="false" placeholder="you@school.edu"></label>
+      <label class="ios-field"><span>Password</span><input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label>
+    </div>
+    <button class="primary big">Create my account</button>
+    <p class="group-foot" id="teacher-hint">Next you'll start your classes inside Peer: pick the class and the semester, then add the subjects you teach.</p>
+  </form>
+  {% endif %}
 
-    <form id="student" class="form auth-form">
-      <label>Class code from your teacher<input name="class_code" required placeholder="e.g. K7M2QX" autocapitalize="characters" maxlength="6" class="code-input"></label>
-      <label>Your name<input name="name" autocomplete="name" required></label>
-      <label>Email or student ID<input name="login" autocomplete="username" required></label>
-      <label>Choose a password<input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="at least 8 characters"></label>
-      <button class="primary">Join the class</button>
-      <p class="hint">Got a sign-in slip from your teacher? You've already been added, so use <b>Sign in</b> with the ID and password on the slip.</p>
-    </form>
+  <p id="auth-error" class="auth-error" role="alert"></p>
+  <p class="auth-switch">{% if portal == "student" %}Are you a teacher? <a href="/login/teacher">Teacher sign-in</a>{% else %}Are you a student? <a href="/login/student">Student sign-in</a>{% endif %}</p>
+{% endif %}
+</main>
 
-    <form id="teacher" class="form auth-form">
-      <label>Your name<input name="name" autocomplete="name" required placeholder="Ms Nair"></label>
-      <label>Email<input name="login" autocomplete="username" required></label>
-      <label>Choose a password<input name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="at least 8 characters"></label>
-      <button class="primary" id="teacher-submit">Create my account</button>
-      <p class="hint" id="teacher-hint">Next you'll start your classes inside Peer: pick the class and the semester, then add the subjects you teach.</p>
-    </form>
-
-    <p id="auth-error" class="auth-error" role="alert"></p>
-  </div>
-</div>
-
+{% if portal %}
 <script>
   const $ = (s) => document.querySelector(s);
+  const PORTAL = "{{ portal }}";
   document.addEventListener("touchstart", () => {}, { passive: true });  // lets iOS show :active press states
-  document.querySelectorAll(".auth-tabs button").forEach((b, i) => b.addEventListener("click", () => {
-    $(".auth-tabs").style.setProperty("--i", i);  // slide the segmented-control thumb
-    document.querySelectorAll(".auth-tabs button").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".auth-form").forEach((f) => f.classList.toggle("active", f.id === b.dataset.form));
+  const tabs = [...document.querySelectorAll(".segmented button")];
+  function show(formId, focus = true) {
+    const i = tabs.findIndex((b) => b.dataset.form === formId);
+    $(".segmented").style.setProperty("--i", i);  // slide the thumb (a spring; turns around mid-way)
+    tabs.forEach((b) => { b.classList.toggle("active", b.dataset.form === formId); b.setAttribute("aria-selected", b.dataset.form === formId); });
+    document.querySelectorAll(".auth-form").forEach((f) => f.classList.toggle("active", f.id === formId));
     $("#auth-error").textContent = "";
-    document.querySelector(`#${b.dataset.form} input`).focus();
-  }));
+    if (focus) document.querySelector(`#${formId} input`).focus();
+  }
+  // with a mouse, go straight to the first field; on a phone, don't throw the keyboard up just for switching
+  tabs.forEach((b) => b.addEventListener("click", () => show(b.dataset.form, matchMedia("(hover: hover)").matches)));
 
   async function submit(form, url, extra) {
+    // the browser's own bubbles look out of place on iOS: say what's missing in one line instead
+    const missing = [...form.querySelectorAll("input")].find((i) => !i.checkValidity());
+    if (missing) {
+      $("#auth-error").textContent = missing.validity.tooShort ? "The password needs at least 8 characters."
+        : missing.validity.typeMismatch ? "That email address doesn't look right." : `Fill in ${missing.closest("label").firstElementChild.textContent.toLowerCase()}.`;
+      return missing.focus();
+    }
     const btn = form.querySelector("button");
     btn.disabled = true;
     $("#auth-error").textContent = "";
@@ -76,20 +118,31 @@
       location.href = data.teacher ? "/#class/create" : "/";  // a new teacher starts by creating a class
     } catch (e) {
       btn.disabled = false;
+      $("#auth-error").textContent = e.message;
       if (e.data?.signin) {  // they already have an account (often added by their teacher): go to Sign in
-        document.querySelector('[data-form="signin"]').click();
+        show("signin", false);
+        $("#auth-error").textContent = e.message;
         $("#signin [name=login]").value = e.data.login || "";
         $("#signin [name=password]").focus();
+      } else if (e.data?.switch) {  // a teacher on the student page, or the other way round
+        sessionStorage.setItem("peer-login", e.data.login || "");
+        const a = Object.assign(document.createElement("a"), { href: e.data.switch, textContent: "Go there" });
+        $("#auth-error").append(" ", a);
       }
-      $("#auth-error").textContent = e.message;
     }
   }
-  $("#signin").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/login"); });
-  $("#student").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/signup", { role: "student" }); });
-  $("#teacher").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/signup", { role: "teacher" }); });
-  // a shared link like /login?code=K7M2QX opens "Join a class" with the code filled in
+  $("#signin").addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/login", { role: PORTAL }); });
+  $("#join")?.addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/signup", { role: "student" }); });
+  $("#create")?.addEventListener("submit", (e) => { e.preventDefault(); submit(e.target, "/api/auth/signup", { role: "teacher" }); });
+
+  // a join link (/login/student?code=K7M2QX) opens "Join a class" with the code filled in
   const code = new URLSearchParams(location.search).get("code");
-  if (code) { document.querySelector('[data-form="student"]').click(); $("#student [name=class_code]").value = code.toUpperCase(); }
+  if (code && $("#join")) { show("join", false); $("#join [name=class_code]").value = code.toUpperCase(); $("#join [name=name]").focus(); }
+  // sent here from the other sign-in page: keep what they typed
+  const carried = sessionStorage.getItem("peer-login");
+  if (carried) { sessionStorage.removeItem("peer-login"); $("#signin [name=login]").value = carried; $("#signin [name=password]").focus(); }
+  else if (!code) $("#signin [name=login]").focus({ preventScroll: true });
 </script>
+{% endif %}
 </body>
 </html>
