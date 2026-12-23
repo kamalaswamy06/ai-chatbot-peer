@@ -11,3 +11,6 @@ rolls/
 peer-students-template*.xlsx
 # reference material, not part of the app
 SORRY-STEVE-*.pdf
+
+.vercel
+.env*

@@ -369,6 +369,34 @@ The server sends a push 24 hours and 1 hour before each deadline, plus an evenin
 sent only once. Browsers only allow push on `localhost` or HTTPS sites, so a hosted deployment
 needs HTTPS.
 
+**On phones.** Every notification Peer shows (focus timer, deadlines, "come back to Peer", new
+homework, pushes) goes through its service worker (`/firebase-messaging-sw.js`), because phones don't
+allow notifications any other way. That works without Firebase too, while Peer is open.
+- **Android:** Chrome over HTTPS (the Vercel address, not `http://192.168…`). Tap *Turn on
+  notifications* and allow them.
+- **iPhone and iPad (iOS 16.4 or later):** Safari gives websites no notifications. Add Peer to the
+  Home Screen first (*Share → Add to Home Screen*), open it from there, then tap *Turn on
+  notifications*. Peer says so on the Plan page when it's opened in Safari on an iPhone.
+
+### 4. Vercel (hosting)
+
+Vercel has none of the files on your computer, so everything from `.env` goes into the project's
+**Settings → Environment Variables**: `PEERBOT_SECRET_KEY`, `SUPABASE_DB_URL`, `SUPABASE_DB_PASSWORD`,
+`GROQ_API_KEY`, `GROQ_MODEL` and the `FIREBASE_...` settings. Then **Redeploy**. Without them the app
+can't start (500 FUNCTION_INVOCATION_FAILED).
+- **`FIREBASE_SERVICE_ACCOUNT`:** on Vercel, paste the **whole contents** of
+  `firebase-service-account.json` as its value (not the file name). Peer accepts either.
+- **`CRON_SECRET`:** any long random text. `vercel.json` has Vercel call `/api/cron/reminders` once
+  a day at 13:00 UTC (18:30 in India), which sends the deadline reminders and the evening nudge; Vercel
+  sends this secret with the call, and the endpoint refuses anyone without it. The free (Hobby) plan
+  allows one run a day, so "due within the hour" pushes only come from a computer running
+  `python app.py`, which checks every minute.
+- **Time zone:** Vercel's clock runs on UTC; Peer switches it to India Standard Time there, so due
+  dates, "today" and the 6 pm nudge match the college. Another zone: set `PEERBOT_TIMEZONE` (a POSIX
+  TZ value such as `IST-5:30`).
+- Pushes when a teacher posts homework or marks are sent before the page gets its answer on Vercel
+  (a second or so), since Vercel stops the app as soon as it has answered.
+
 ## How the 15 functions are implemented
 
 | # | Function (from the document) | Where | How |

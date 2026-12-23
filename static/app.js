@@ -134,10 +134,7 @@ async function checkNewTasks() {
   const { items } = await api("/api/tasks/new");
   for (const m of items) {
     peerNote(m, { queue: true });
-    if (document.hidden && !pushActive && "Notification" in window && Notification.permission === "granted") {
-      const n = new Notification(m.title, { body: m.body, icon: "/static/icon.svg", tag: `task-${m.task.key}` });
-      n.onclick = () => { window.focus(); location.hash = "planner"; n.close(); };
-    }
+    if (document.hidden && !pushActive) systemNote(m.title, { body: m.body, tag: `task-${m.task.key}`, url: "/#planner" });
   }
   if (items.length) { loadDashboard(); if ($("#tab-planner").classList.contains("active")) loadTasks(); }
 }
@@ -837,17 +834,67 @@ $("#plan-form").addEventListener("submit", async (e) => {
 // otherwise in-page browser notifications while Peer is open.
 let pushActive = false;
 
+// ------------------------------------------------------------ system notifications, phones included
+// Every notification goes through Peer's service worker: Android Chrome refuses `new Notification()`, and an
+// iPhone only allows notifications in Peer added to the Home Screen, again only from a service worker.
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isHomeScreenApp = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const canNotify = () => "Notification" in window && Notification.permission === "granted";
+let swReady = null;
+function serviceWorker() {
+  if (!("serviceWorker" in navigator)) return Promise.reject(new Error("This browser has no service workers."));
+  swReady ||= navigator.serviceWorker.register("/firebase-messaging-sw.js")
+    .then(() => navigator.serviceWorker.ready)
+    .catch((e) => { swReady = null; throw e; });
+  return swReady;
+}
+async function systemNote(title, { body = "", tag, url = "/" } = {}) {
+  if (!canNotify()) return;
+  const opts = { body, icon: "/static/icon-192.png", data: { url }, ...(tag ? { tag, renotify: true } : {}) };
+  try {
+    await (await serviceWorker()).showNotification(title, opts);
+  } catch (e) {  // no service worker (an older desktop browser): the page's own kind still works there
+    try {
+      const n = new Notification(title, opts);
+      n.onclick = () => { window.focus(); openFromNote(url); n.close(); };
+    } catch { console.warn("notification", e); }
+  }
+}
+async function closeNotes(tag) {
+  try { (await (await serviceWorker()).getNotifications({ tag })).forEach((n) => n.close()); } catch {}
+}
+function openFromNote(url) {
+  const hash = String(url || "").split("#")[1];
+  if (hash) location.hash = hash;
+}
+if ("serviceWorker" in navigator) {  // tapped a notification while Peer was open: go to the page it's about
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.type === "open") { window.focus(); openFromNote(e.data.url); } });
+  navigator.serviceWorker.startMessages?.();
+}
+// Why this browser can't show notifications, and what to do about it
+function noNotificationsHelp() {
+  if (isIOS && !isHomeScreenApp) return "On iPhone and iPad, add Peer to your Home Screen first: tap Share, then Add to Home Screen. Open Peer from there and turn notifications on.";
+  if (!window.isSecureContext) return "Notifications only work on Peer's secure address (one starting with https://).";
+  return "This browser can't show notifications, sorry.";
+}
+function blockedHelp() {
+  if (isIOS) return "Notifications are off for Peer. Turn them on in Settings → Notifications → Peer.";
+  if (matchMedia("(pointer: coarse)").matches) return "Notifications are blocked for Peer. Tap the icon next to the address, then Permissions → Notifications → Allow.";
+  return "Your browser is blocking notifications. Click the padlock next to the address to allow them.";
+}
+
 const loadScript = (src) => new Promise((ok, fail) => {
   const el = document.createElement("script");
   el.src = src; el.onload = ok; el.onerror = () => fail(new Error(`Couldn't load ${src}`));
   document.head.appendChild(el);
 });
 
-async function setupPush(askPermission) {
+// Push from the server (reminders with Peer closed), once notifications are allowed. Asking for permission is
+// done before this, straight from the tap: an iPhone refuses a request that comes after other work.
+async function setupPush() {
+  if (!canNotify() || !("serviceWorker" in navigator)) return false;
   const cfg = await api("/api/push/config");
-  if (!cfg.enabled || !("serviceWorker" in navigator) || !("Notification" in window)) return false;
-  if (askPermission && (await Notification.requestPermission()) !== "granted") return false;
-  if (Notification.permission !== "granted") return false;
+  if (!cfg.enabled) return false;
   if (!window.firebase) {
     const base = `https://www.gstatic.com/firebasejs/${cfg.sdkVersion}`;
     await loadScript(`${base}/firebase-app-compat.js`);
@@ -855,14 +902,13 @@ async function setupPush(askPermission) {
   }
   if (!firebase.apps.length) firebase.initializeApp(cfg.config);
   const messaging = firebase.messaging();
-  const reg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
-  const token = await messaging.getToken({ vapidKey: cfg.vapidKey, serviceWorkerRegistration: reg });
+  const token = await messaging.getToken({ vapidKey: cfg.vapidKey, serviceWorkerRegistration: await serviceWorker() });
   if (!token) return false;
   await api("/api/push/register", { method: "POST", body: { token } });
   if (!pushActive) {
-    messaging.onMessage(({ data = {} }) => {  // app open in the foreground
+    messaging.onMessage(({ data = {} }) => {  // Peer open in front: the service worker leaves it to the page
       toast(`${data.title}: ${data.body}`);
-      new Notification(data.title || "Peer", { body: data.body, icon: "/static/icon.svg" });
+      systemNote(data.title || "Peer", { body: data.body, url: data.url || "/" });
       loadDashboard();
     });
   }
@@ -871,12 +917,17 @@ async function setupPush(askPermission) {
 }
 
 $("#notify-btn").addEventListener("click", async () => {
-  if (!("Notification" in window)) return toast("This browser can't show notifications, sorry.");
+  if (!("Notification" in window)) return toast(noNotificationsHelp());
+  // ask first, straight from the tap (an iPhone refuses a request that comes after other work)
+  const perm = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+  if (perm === "denied") return toast(blockedHelp());
+  if (perm !== "granted") return toast("Tap Allow when your browser asks, and Peer can remind you.");
   try {
-    if (await setupPush(true)) { toast("Done. Reminders will reach you even with this tab closed."); loadStatus(); return; }
-  } catch (e) { console.error(e); toast(`Couldn't turn them on: ${e.message}`); return; }
-  toast(Notification.permission === "granted" ? "On, but only while this tab is open."
-    : "Your browser is blocking notifications. Click the padlock next to the address to allow them.");
+    if (await setupPush()) { toast("Done. Reminders will reach you even with Peer closed."); loadStatus(); return; }
+  } catch (e) { console.error(e); toast(`Notifications are on, but reminders with Peer closed couldn't be set up: ${e.message}`); return; }
+  systemNote("Notifications are on", { body: "Peer will remind you here while it's open.", url: "/#planner" });
+  toast("On. Peer will remind you while it's open.");
+  if ($("#tab-focus").classList.contains("active")) loadScreen();
 });
 $("#push-test-btn").addEventListener("click", async () => {
   const r = await api("/api/push/test", { method: "POST" });
@@ -885,7 +936,7 @@ $("#push-test-btn").addEventListener("click", async () => {
 
 async function checkReminders() {
   // Firebase handles reminders server-side when push is active
-  if (pushActive || !("Notification" in window) || Notification.permission !== "granted") return;
+  if (pushActive || !canNotify()) return;
   const tasks = await api("/api/tasks");
   const sent = JSON.parse(localStorage.getItem("peer-notified") || "{}");
   const now = Date.now();
@@ -894,7 +945,7 @@ async function checkReminders() {
     for (const [key, win, label] of [["24h", 24 * 3600e3, "in 24 hours"], ["1h", 3600e3, "within the hour"]]) {
       const id = `${t.id}-${key}`;
       if (left > 0 && left <= win && !sent[id]) {
-        new Notification(t.title, { body: `Due ${label} (${whenDue(t.due_at)}).`, icon: "/static/icon.svg" });
+        systemNote(t.title, { body: `Due ${label} (${whenDue(t.due_at)}).`, tag: `due-${id}`, url: "/#planner" });
         sent[id] = 1;
       }
     }
@@ -948,7 +999,7 @@ function tick() {
 
 function notify(title, body) {
   toast(title);
-  if ("Notification" in window && Notification.permission === "granted") new Notification(title, { body });
+  systemNote(title, { body, tag: "peer-timer", url: "/#focus" });
 }
 
 async function saveSession(minutes) {
@@ -1018,7 +1069,7 @@ async function loadScreen() {
   if (isTeacher()) return;
   const sc = await api("/api/screen");
   const a = sc.away;
-  const on = "Notification" in window && Notification.permission === "granted";
+  const on = canNotify();
   $("#screen-status").innerHTML = on ? "Reminders on while Peer is open"
     : 'Reminders are off. <button class="link" id="away-notify-btn">Turn them on</button>';
   $("#screen-today-total").textContent = a.minutes;
@@ -1057,7 +1108,7 @@ const AWAY = {
   focusAt: [20, 60, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800],  // seconds away during a focus session: remind then
   otherAt: [120, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 9000, 10800],
 };
-const away = { since: null, focus: false, next: 0, counted: false, loop: null, blurWait: null, leaveWait: null, note: null, filePicker: false };
+const away = { since: null, focus: false, next: 0, counted: false, loop: null, blurWait: null, leaveWait: null, filePicker: false };
 const peerTabs = "BroadcastChannel" in window ? new BroadcastChannel("peer-away") : null;
 let otherPeerTabAt = 0;  // another Peer tab was in front at this time: switching between Peer tabs isn't "away"
 peerTabs?.addEventListener("message", (e) => { if (e.data === "here") { otherPeerTabAt = Date.now(); if (away.since) stopAway(); } });
@@ -1078,8 +1129,7 @@ function stopAway() {
   clearInterval(away.loop);
   clearTimeout(away.leaveWait);
   away.since = null;
-  away.note?.close();
-  away.note = null;
+  closeNotes("peer-away");  // back in Peer: the "come back" note has done its job
   setTitle();
 }
 
@@ -1108,12 +1158,10 @@ function leavingNote() {
                             body: JSON.stringify({ title: n.title, body: n.body }) }).catch(() => {});
 }
 
-function showAwayNote(n) {
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  away.note?.close();
-  const note = new Notification(n.title, { body: n.body, icon: "/static/icon.svg", tag: "peer-away", renotify: true });
-  note.onclick = () => { window.focus(); if (n.url) location.hash = n.url.replace(/^\/?#?/, ""); note.close(); };
-  away.note = note;
+async function showAwayNote(n) {
+  if (!canNotify()) return;
+  await systemNote(n.title, { body: n.body, tag: "peer-away", url: n.url || "/#planner" });  // replaces the last one
+  if (!away.since) closeNotes("peer-away");  // came back while it was being shown
 }
 
 // While away: at each mark, an encouraging notification saying how long it's been.
@@ -2089,7 +2137,9 @@ document.addEventListener("touchstart", () => {}, { passive: true });  // lets i
     sessionStorage.removeItem("peer-new-class-code");
     toast(`Your class is ready. Students join with the code ${newCode}.`);
   }
-  try { await setupPush(false); } catch (e) { console.warn("push", e); }  // refresh token if already allowed
+  try { await setupPush(); } catch (e) { console.warn("push", e); }  // refresh token if already allowed
+  if (canNotify()) serviceWorker().catch(() => {});  // ready in advance, so a notification can show at once
+  if (isIOS && !isHomeScreenApp) $("#ios-home-hint").hidden = false;  // iPhone in Safari: no notifications there
   if (!isTeacher()) {
     if (!ME.user.must_change_password) {  // after the page settles: the welcome, then anything new from teachers
       setTimeout(async () => { try { await welcomeNote(); } catch {} checkNewTasks().catch(() => {}); }, 700);

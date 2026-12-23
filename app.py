@@ -5,6 +5,7 @@ Demo class:     python app.py --demo   (creates a sample class with a teacher an
 """
 from __future__ import annotations
 
+import hmac
 import io
 import json
 import os
@@ -44,7 +45,18 @@ def ensure_secret_key() -> str:
     return key
 
 
+def set_timezone() -> None:
+    """Peer stores and compares local times (due dates, "today", the 6 pm nudge). On Vercel the clock runs
+    on UTC, so use the college's time zone there: PEERBOT_TIMEZONE, by default India Standard Time
+    (written as POSIX 'IST-5:30', which needs no time-zone database). A computer keeps its own time zone."""
+    tz = os.environ.get("PEERBOT_TIMEZONE", "").strip() or ("IST-5:30" if os.environ.get("VERCEL") else "")
+    if tz and hasattr(time, "tzset"):  # tzset: Linux and macOS (Vercel); not on Windows
+        os.environ["TZ"] = tz
+        time.tzset()
+
+
 load_env_file()
+set_timezone()
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_file, session, stream_with_context
 
@@ -667,11 +679,26 @@ def push_register():
 @login_required
 def push_test():
     if not notifications.server_enabled():
-        abort(400, "Push isn't set up on the server yet (FIREBASE_SERVICE_ACCOUNT in .env).")
+        abort(400, "Push isn't set up on the server yet: it needs the FIREBASE_SERVICE_ACCOUNT setting "
+                   "(the key file's name in .env, or on Vercel the file's contents).")
     sent = notifications.send([me()["id"]], "Testing, testing", "If you can read this, reminders will reach you.", "/")
     if not sent:
         abort(400, notifications.status()["last_error"] or "No device got it. Turn on notifications first.")
     return jsonify(sent=sent)
+
+
+@app.get("/api/cron/reminders")
+def cron_reminders():
+    """Vercel Cron (vercel.json) calls this once a day, after the 6 pm nudge hour: deadline reminders and the
+    daily nudge, by push. (Running `python app.py` does the same every minute by itself.) Vercel sends the
+    CRON_SECRET setting as a Bearer token; without that setting this does nothing for anyone."""
+    secret = os.environ.get("CRON_SECRET", "").strip()
+    if not secret or not hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {secret}".encode()):
+        abort(401, "Not allowed.")
+    if not notifications.server_enabled():
+        return jsonify(ok=False, reason="Push isn't set up on the server (FIREBASE_SERVICE_ACCOUNT).")
+    notifications.check_and_send()
+    return jsonify(ok=True)
 
 
 # ---------------------------------------------------------------- profile
