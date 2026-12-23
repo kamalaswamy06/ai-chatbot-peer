@@ -33,6 +33,9 @@ Restart the app after editing it.
   round) is told so, with a link to the right page that keeps the ID they typed. A wrong password never
   reveals which kind of account an ID is.
 - Signing out, or a session running out, goes back to that person's own sign-in page.
+- Already signed in? Your own kind of sign-in page goes straight into Peer. The other kind (say, a
+  teacher opening the student page to try a student account) shows the page with *Continue as …* at
+  the top. Signing in there switches accounts on that device.
 
 ## On a phone: laid out like an iPhone app
 
@@ -96,6 +99,19 @@ and **Consolidated Mark Sheet**. Links can open a sub-tab directly, e.g. `/#task
 - **Several classes:** a teacher can create each class once (*Class → Create Class*: pick the class
   and the semester, then add your subjects) and switch between them from the sidebar. A class can also have several teachers, each with their own papers
   (as in the demo). Teachers can no longer join a colleague's class with a code.
+- **Deleting a class:** *Class → Your Classes → Delete*, next to each class the teacher created (a
+  colleague who only teaches in it doesn't get the button). Peer first says what goes: the class's
+  subjects, homework, mark sheets, discussions and study material, and its join code; and, if other
+  teachers teach in it, that it goes for them too. A class with students asks what happens to their
+  accounts, and for the word *delete* to be typed:
+  - **Keep them** (the default): they can still sign in and use Peer, and keep their chats and study
+    history. They aren't in a class any more, so Peer shows them a *Join your class* card where they
+    type the code of their new class. A sheet that lists one of them says to ask them to join with
+    the code, instead of adding them.
+  - **Delete them too**: their accounts, chats, study history and marks are deleted, and they can't
+    sign in any more.
+
+  This can't be undone. Anyone who had the class open moves to another class they teach.
 - **Subjects:** each teacher adds the subjects they teach in each class, in Create Class or
   on *Tasks / Homework → Subjects handled*. A paper belongs to one teacher per class ("Computer Architecture · Mr Rao"). Teachers post
   homework only for their own subjects, and can remove only their own subjects and homework, plus

@@ -243,6 +243,7 @@ function showTab(name, sub) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
   syncPhoneChrome(name);
+  if (!$("#join-card").hidden) $(`#tab-${name} .page-head`)?.after($("#join-card"));  // not in a class: under the page title
   ({ planner: loadTasks, focus: () => { loadDashboard(); loadScreen(); }, progress: loadProgress, discuss: loadDiscussions, resources: () => { loadStudentMaterials(); loadResources(); },
      profile: loadProfile, chat: () => { loadDashboard(); loadDashMaterials(); }, class: loadRoster, material: loadMaterialTab }[name] || (() => {}))();
   if (SUB_DEFAULT[name]) showSub(name, sub || currentSub[name]);
@@ -355,6 +356,7 @@ function applyRole() {
   $$(".tabs button").forEach((b) => { if (!b.hidden) b.querySelector(".n").textContent = String(++n).padStart(2, "0"); });
   $("#me-name").textContent = ME.user.name;
   $("#me-class").textContent = ME.cls && !isTeacher() ? ME.cls.name : "";
+  $("#join-card").hidden = isTeacher() || !!ME.cls;  // a student whose class was deleted: join another with its code
   fillAccount();
   if (isTeacher()) {
     const options = (ME.classes || []).map((c) =>
@@ -1527,15 +1529,104 @@ function renderMyClasses() {
   $("#my-classes").innerHTML = (ME.classes || []).map((c) => `
     <li class="${ME.cls && c.id === ME.cls.id ? "current" : ""}">
       <span><b>${esc(c.name)}</b> <span class="muted">· ${c.students} ${c.students === 1 ? "student" : "students"}</span></span>
-      ${ME.cls && c.id === ME.cls.id ? '<span class="muted">viewing now</span>' : `<button data-switch="${c.id}">Open</button>`}
+      <span class="class-actions">
+        ${ME.cls && c.id === ME.cls.id ? '<span class="muted">viewing now</span>' : `<button data-switch="${c.id}">Open</button>`}
+        ${c.can_delete ? `<button class="danger" data-delete-class="${c.id}" aria-expanded="false">Delete</button>` : ""}
+      </span>
     </li>`).join("") || '<li class="muted">You\'re not in any class yet.</li>';
 }
+
+// Delete a class the teacher no longer needs (only the teacher who created it). What goes is spelled out first;
+// a class with students asks what happens to their accounts (kept unless the teacher says otherwise) and for "delete" typed in.
+function deleteClassForm(c) {
+  const n = c.students, others = c.others || [];
+  const them = n === 1 ? "it" : "them";
+  return `
+  <li class="class-delete">
+    <form class="delete-class-form" data-id="${c.id}" data-students="${n}" novalidate>
+      <h3>Delete ${esc(c.name)}?</h3>
+      <p>Its subjects, homework, mark sheets, discussions and study material are deleted, and its join code stops working.
+        ${others.length ? `${esc(others.join(" and "))} also ${others.length === 1 ? "teaches" : "teach"} this class, so it goes for them too. ` : ""}This can't be undone.</p>
+      ${n ? `
+      <p class="label">${n === 1 ? "The student's account" : `The ${n} students' accounts`}</p>
+      <div class="delete-choices" role="radiogroup" aria-label="The students' accounts">
+        <label><input type="radio" name="students" value="keep" checked>
+          <span><b>Keep ${them}</b><small>They can still sign in and use Peer, and join another class with its code. Their chats and study history stay.</small></span>
+          <span class="tick" aria-hidden="true"></span></label>
+        <label><input type="radio" name="students" value="delete">
+          <span><b>Delete ${them} too</b><small>They can't sign in any more. Their chats, study history and marks are deleted.</small></span>
+          <span class="tick" aria-hidden="true"></span></label>
+      </div>
+      <label class="confirm-word"><span>Type <b>delete</b> to confirm</span>
+        <input name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"></label>` : ""}
+      <div class="row">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="danger" data-go ${n ? "disabled" : ""}>Delete class</button>
+      </div>
+    </form>
+  </li>`;
+}
+function closeDeleteForm() {
+  $("#my-classes .class-delete")?.remove();
+  $$("#my-classes [data-delete-class]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+}
 $("#my-classes").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-delete-class]");
+  if (del) {
+    const row = del.closest("li"), wasOpen = del.getAttribute("aria-expanded") === "true";
+    closeDeleteForm();
+    if (wasOpen) return;  // pressing Delete again closes it
+    row.insertAdjacentHTML("afterend", deleteClassForm(ME.classes.find((c) => String(c.id) === del.dataset.deleteClass)));
+    del.setAttribute("aria-expanded", "true");
+    const form = $("#my-classes .delete-class-form");
+    form.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (matchMedia("(hover: hover)").matches) ($("[name=confirm]", form) || $("[data-cancel]", form)).focus();  // no keyboard pop-up on phones
+    return;
+  }
+  if (e.target.closest("[data-cancel]")) return closeDeleteForm();
   const id = e.target.dataset.switch;
   if (!id) return;
   await api(`/api/teacher/classes/${id}/switch`, { method: "POST" });
   location.hash = "#class/classes";
   location.reload();
+});
+$("#my-classes").addEventListener("input", (e) => {  // typed "delete"? chose to delete the accounts too? say so on the button
+  const form = e.target.closest(".delete-class-form");
+  if (!form) return;
+  const go = $("[data-go]", form), n = +form.dataset.students, word = $("[name=confirm]", form);
+  if (word) go.disabled = word.value.trim().toLowerCase() !== "delete";
+  go.textContent = $("[name=students]:checked", form)?.value === "delete"
+    ? `Delete class and ${n} ${n === 1 ? "account" : "accounts"}` : "Delete class";
+});
+$("#my-classes").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, go = $("[data-go]", form);
+  if (go.disabled) return;
+  go.disabled = true;
+  try {
+    const r = await api(`/api/teacher/classes/${form.dataset.id}`, { method: "DELETE", body: {
+      students: $("[name=students]:checked", form)?.value || "keep", confirm: $("[name=confirm]", form)?.value || "" } });
+    const kept = r.students - r.students_deleted;
+    sessionStorage.setItem("peer-flash", `Deleted ${r.name}` +
+      (r.students_deleted ? ` and ${r.students_deleted} student ${r.students_deleted === 1 ? "account" : "accounts"}.` : ".") +
+      (kept ? ` ${kept === 1 ? "Its student keeps their account" : `Its ${kept} students keep their accounts`} and can join another class with its code.` : ""));
+    location.hash = ME.classes.length > 1 ? "#class/classes" : "#class/create";
+    location.reload();
+  } catch { go.disabled = false; }
+});
+
+// a student who isn't in a class: join one with the code from their teacher
+$("#join-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const code = e.target.code.value.trim().toUpperCase();
+  if (!code) return e.target.code.focus();
+  const btn = $("button", e.target);
+  btn.disabled = true;
+  try {
+    const r = await api("/api/me/join", { method: "POST", body: { code } });
+    sessionStorage.setItem("peer-flash", `You've joined ${r.name}.`);
+    location.reload();
+  } catch { btn.disabled = false; }
 });
 // Create Class: pick the class and the semester, then add the subjects you teach. Each subject
 // added goes into the Subjects dropdown; Delete removes the one picked there.
@@ -1986,6 +2077,8 @@ document.addEventListener("touchstart", () => {}, { passive: true });  // lets i
     sessionStorage.removeItem("peer-new-teacher");
     toast(`Welcome, ${ME.user.name}. Start your first class: pick the semester and tick the papers you teach.`);
   }
+  const flash = sessionStorage.getItem("peer-flash");  // said after a reload: "Deleted ...", "You've joined ..."
+  if (flash) { sessionStorage.removeItem("peer-flash"); toast(flash); }
   const later = sessionStorage.getItem("peer-toast");
   if (later) {  // e.g. posted a task to another class, then switched to it
     sessionStorage.removeItem("peer-toast");

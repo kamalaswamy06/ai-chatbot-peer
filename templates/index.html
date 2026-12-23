@@ -48,6 +48,19 @@
 </header>
 
 <main>
+  <!-- a student who isn't in a class (say, their teacher deleted it) joins one with its code.
+       app.js shows it only then, and moves it under the title of whichever page is open. -->
+  <div id="join-card" class="panel join-card" hidden>
+    <h2>Join your class</h2>
+    <p class="muted">You're not in a class right now. Type the code from your teacher to see your class's homework,
+      study material and discussions. Everything else in Peer works as usual.</p>
+    <form id="join-form" class="inline" novalidate>
+      <input name="code" class="code-input" maxlength="6" placeholder="K7M2QX" autocapitalize="characters" autocomplete="off"
+             spellcheck="false" enterkeyhint="go" aria-label="Class code">
+      <button class="primary">Join</button>
+    </form>
+  </div>
+
   <!-- CHAT: academic queries, guidance, motivation, 24/7 support -->
   <section id="tab-chat" class="tab">
     <header class="page-head">

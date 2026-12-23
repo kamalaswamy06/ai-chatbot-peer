@@ -14,7 +14,8 @@
     <p class="welcome-sub">your study assistant</p>
     <p class="welcome-pitch">Ask questions any time, keep track of homework, and see what your class has coming up.</p>
   </div>
-  <p class="group-title">Continue as</p>
+  {% if signed_in %}{% include "_signed_in.html" %}{% endif %}
+  <p class="group-title">{{ "Or sign in as" if signed_in else "Continue as" }}</p>
   <ul class="ios-list portal-list">
     <li><a href="/login/student">
       <span class="row-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2.5 9.2 12 4.5l9.5 4.7L12 14z"/><path d="M6.5 11.4v4.4c0 1.5 2.5 3 5.5 3s5.5-1.5 5.5-3v-4.4"/><path d="M21.5 9.2v5.3"/></svg></span>
@@ -33,6 +34,7 @@
     <p>{{ "Sign in to Peer, or join your class with the code from your teacher." if portal == "student"
           else "Sign in to set up classes, post tasks, upload study material and see how your students are doing." }}</p>
   </header>
+  {% if signed_in %}{% include "_signed_in.html" %}{% endif %}
 
   <div class="segmented" role="tablist" aria-label="Sign in or create an account">
     <button type="button" role="tab" data-form="signin" class="active" aria-selected="true">Sign in</button>

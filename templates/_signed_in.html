@@ -1,0 +1,12 @@
+{# Someone is already signed in on this browser (say, a teacher opening the student sign-in page).
+   Offer to carry on as them; signing in below switches accounts. #}
+<div class="signed-in-block">
+  <p class="group-title">Signed in on this device</p>
+  <ul class="ios-list signed-in">
+    <li><a href="/">
+      <span class="avatar" aria-hidden="true">{{ (signed_in.name or "?")[:1] | upper }}</span>
+      <span class="row-text"><b>Continue as {{ signed_in.name }}</b><small>{{ "Teacher" if signed_in.role == "teacher" else "Student" }} account</small></span>
+      <span class="chev" aria-hidden="true"></span></a></li>
+  </ul>
+  <p class="group-foot">{% if portal %}Or sign in below with a {{ portal }} account. That signs {{ signed_in.name }} out on this device.{% else %}Or choose below to sign in with a different account.{% endif %}</p>
+</div>

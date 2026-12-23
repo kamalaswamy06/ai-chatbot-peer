@@ -136,6 +136,11 @@ def my_class_id() -> int:
     return cid
 
 
+def class_or_none() -> int | None:
+    """my_class_id(), or None for someone who isn't in a class (say, their class was deleted): lists come back empty."""
+    return my_class_id() if me().get("class_id") else None
+
+
 def subjects_of(class_id: int) -> list[dict]:
     return rows(
         "SELECT s.id, s.name, s.teacher_id, u.name AS teacher_name FROM class_subjects s "
@@ -175,22 +180,24 @@ def index():
 
 @app.get("/login")
 def login_page():
-    """Choose: student or teacher. An old join link (/login?code=...) goes straight to the student page."""
-    if current_user():
-        return redirect("/")
+    """Choose: student or teacher. An old join link (/login?code=...) goes straight to the student page.
+    Shown even when someone is signed in, so they can switch accounts (the page says who is signed in)."""
     if request.args.get("code"):
         return redirect("/login/student?code=" + quote(request.args["code"][:12]))
-    return render_template("login.html", portal=None)
+    return render_template("login.html", portal=None, signed_in=current_user())
 
 
 @app.get("/login/<portal>")
 def portal_page(portal: str):
-    """Separate sign-in pages: students (sign in, join a class) and teachers (sign in, create an account)."""
+    """Separate sign-in pages: students (sign in, join a class) and teachers (sign in, create an account).
+    Already signed in as that kind of user: straight to Peer. Signed in as the other kind (say, a teacher opening
+    the student page): show the page anyway, with a note; signing in here switches accounts."""
     if portal not in ("student", "teacher"):
         abort(404)
-    if current_user():
+    u = current_user()
+    if u and u["role"] == portal:
         return redirect("/")
-    return render_template("login.html", portal=portal)
+    return render_template("login.html", portal=portal, signed_in=u)
 
 
 @app.get("/manifest.webmanifest")
@@ -231,10 +238,48 @@ def whoami():
             cls["not_signed_in"] = len(_not_signed_in(cid))
     out = {"user": auth.public_user(u), "cls": cls}
     if teacher:
-        out["classes"] = rows(
-            "SELECT c.id, c.name, (SELECT COUNT(*) FROM users s WHERE s.class_id = c.id AND s.role = 'student') AS students "
-            "FROM class_teachers t JOIN classes c ON c.id = t.class_id WHERE t.user_id = ? ORDER BY LOWER(c.name)", (u["id"],))
+        out["classes"] = _my_classes(u["id"])
     return jsonify(out)
+
+
+def _my_classes(teacher_id: int) -> list[dict]:
+    """The teacher's classes for Class → Your Classes, with who else teaches each and whether they may delete it."""
+    classes = rows(
+        "SELECT c.id, c.name, c.teacher_id, (SELECT COUNT(*) FROM users s WHERE s.class_id = c.id AND s.role = 'student') AS students "
+        "FROM class_teachers t JOIN classes c ON c.id = t.class_id WHERE t.user_id = ? ORDER BY LOWER(c.name)", (teacher_id,))
+    others: dict[int, list[str]] = {}
+    for r in rows("SELECT t.class_id, u.name FROM class_teachers t JOIN users u ON u.id = t.user_id "
+                  "WHERE t.user_id <> ? AND t.class_id IN (SELECT class_id FROM class_teachers WHERE user_id = ?) ORDER BY t.id",
+                  (teacher_id, teacher_id)):
+        others.setdefault(r["class_id"], []).append(r["name"])
+    for c in classes:
+        c["others"] = others.get(c["id"], [])
+        c["can_delete"] = _can_delete_class(c, teacher_id, c["others"])
+        del c["teacher_id"]
+    return classes
+
+
+def _can_delete_class(c: dict, teacher_id: int, others: list) -> bool:
+    """Only the teacher who created a class can delete it. An old class with no creator on record: its only teacher."""
+    return c["teacher_id"] == teacher_id if c["teacher_id"] is not None else not others
+
+
+@app.post("/api/me/join")
+@login_required
+def join_with_code():
+    """A student who isn't in a class (say, their teacher deleted it) joins one with the code from their teacher."""
+    u = me()
+    if u["role"] != "student":
+        abort(403, "Teachers start their classes under Class → Create Class.")
+    if u["class_id"]:
+        abort(400, "You're already in a class.")
+    code = (body().get("code") or "").strip().upper()
+    cls = one("SELECT id, name FROM classes WHERE code = ?", (code,))
+    if not cls:
+        abort(400, "That class code doesn't match any class. Check it with your teacher.")
+    execute("UPDATE users SET class_id = ? WHERE id = ? AND class_id IS NULL", (cls["id"], u["id"]))
+    log_activity("join", cls["name"])
+    return jsonify(ok=True, name=cls["name"])
 
 
 # ---------------------------------------------------------------- class subjects (each taught by a teacher)
@@ -469,6 +514,8 @@ def _parse_roster(rows_in: list[list[str]], class_id: int) -> list[dict]:
             e = existing[login]
             if e["role"] == "student" and e["class_id"] == class_id:
                 row.update(status="already", error="Already in this class.")
+            elif e["role"] == "student" and e["class_id"] is None:  # their class was deleted; they decide where to go
+                row.update(status="error", error="Already has a Peer account, without a class. Ask them to sign in and join with this class's code.")
             else:
                 row.update(status="error", error="Already used by another account.")
         else:
@@ -536,6 +583,45 @@ def switch_class(cid: int):
         abort(403, "You don't teach that class.")
     execute("UPDATE users SET class_id = ? WHERE id = ?", (cid, me()["id"]))
     return jsonify(ok=True)
+
+
+@app.delete("/api/teacher/classes/<int:cid>")
+@teacher_required
+def delete_class(cid: int):
+    """Delete a class the teacher created, when they no longer need it. Its subjects, homework, mark sheets,
+    discussions and study material go with it (ON DELETE CASCADE) and its join code stops working.
+    Its students keep their accounts, without a class (they can join another with its code), unless the
+    teacher chooses to delete their accounts too."""
+    c = one("SELECT id, name, teacher_id FROM classes WHERE id = ?", (cid,))
+    if not c or not auth.is_class_teacher(cid, me()["id"]):
+        abort(404)
+    others = [r["user_id"] for r in rows("SELECT user_id FROM class_teachers WHERE class_id = ? AND user_id <> ?", (cid, me()["id"]))]
+    if not _can_delete_class(c, me()["id"], others):
+        abort(403, "Only the teacher who created this class can delete it.")
+    d = body()
+    student_ids = [r["id"] for r in rows("SELECT id FROM users WHERE class_id = ? AND role = 'student'", (cid,))]
+    choice = d.get("students") or "keep"
+    if choice not in ("keep", "delete"):
+        abort(400, "Choose whether to keep the students' accounts.")
+    if student_ids and (d.get("confirm") or "").strip().lower() != "delete":
+        abort(400, 'Type "delete" to confirm.')
+    viewing = [r["id"] for r in rows("SELECT id FROM users WHERE class_id = ? AND role = 'teacher'", (cid,))]
+
+    # The class first: if anything after this fails, the students are simply left without a class (the
+    # "keep" outcome), never deleted by mistake.
+    execute("UPDATE users SET class_id = NULL WHERE class_id = ?", (cid,))  # what ON DELETE SET NULL does anyway
+    execute("DELETE FROM classes WHERE id = ?", (cid,))
+    deleted = 0
+    if choice == "delete" and student_ids:  # their chats, study history and marks go with them (ON DELETE CASCADE)
+        deleted = execute(f"DELETE FROM users WHERE role = 'student' AND class_id IS NULL AND id IN ({','.join('?' * len(student_ids))})",
+                          tuple(student_ids))
+    for t in viewing:  # teachers who had it open now see another class they teach, if they have one
+        nxt = one("SELECT c.id FROM class_teachers t JOIN classes c ON c.id = t.class_id WHERE t.user_id = ? "
+                  "ORDER BY LOWER(c.name) LIMIT 1", (t,))
+        if nxt:
+            execute("UPDATE users SET class_id = ? WHERE id = ? AND class_id IS NULL", (nxt["id"], t))
+    log_activity("class_deleted", f"{c['name']} ({len(student_ids)} students, {deleted} accounts deleted)")
+    return jsonify(ok=True, name=c["name"], students=len(student_ids), students_deleted=deleted)
 
 
 @app.get("/api/syllabus")
@@ -828,7 +914,9 @@ def delete_task(key: str):
 @login_required
 def class_upcoming():
     """Everything posted to the class from a week ago onwards: what everyone has coming up."""
-    cid = my_class_id()
+    cid = class_or_none()
+    if not cid:
+        return jsonify([])
     items = rows(
         "SELECT ct.*, u.name AS posted_by_name, u.role AS posted_by_role FROM class_tasks ct "
         "LEFT JOIN users u ON u.id = ct.posted_by WHERE ct.class_id = ? AND ct.due_at >= ? ORDER BY ct.due_at",
@@ -1606,7 +1694,7 @@ def new_tasks():
     """Tasks a teacher has set that this student hasn't been told about in Peer yet (open ones from the
     last 14 days), each with an encouraging note and study material. Each is told once, on any device."""
     u = me()
-    cid = my_class_id() if u["role"] == "student" else None
+    cid = class_or_none() if u["role"] == "student" else None
     if not cid:
         return jsonify(items=[], more=0)
     nowiso = now()
@@ -1733,11 +1821,14 @@ def _discussion(did: int) -> dict:
 @app.get("/api/discussions")
 @login_required
 def list_discussions():
+    cid = class_or_none()
+    if not cid:
+        return jsonify([])
     return jsonify(rows(
         "SELECT d.id, d.topic, d.subject, d.created_at, COUNT(p.id) AS post_count, MAX(p.created_at) AS last_post "
         "FROM discussions d LEFT JOIN posts p ON p.discussion_id = d.id WHERE d.class_id = ? "
         "GROUP BY d.id, d.topic, d.subject, d.created_at ORDER BY COALESCE(MAX(p.created_at), d.created_at) DESC",
-        (my_class_id(),),
+        (cid,),
     ))
 
 

@@ -588,6 +588,34 @@ button.small { padding: .35rem .9rem; font-size: .86rem; margin-top: .45rem; }
 .class-list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .7rem 0; border-bottom: 1px solid var(--sep); }
 .class-list li.current b { text-decoration: underline; text-underline-offset: 3px; }
 .class-list button { padding: .35rem .9rem; font-size: .88rem; }
+.class-actions { display: flex; align-items: center; gap: .5rem; flex: none; }
+/* Delete a class: what goes, what happens to the students' accounts (an iOS choice list), then "delete" typed in */
+.class-list li.class-delete { display: block; padding: .2rem 0 1rem; }
+.delete-class-form { padding: 1rem 1.1rem; border-radius: 14px; background: var(--fill-2); }
+.delete-class-form h3 { margin: 0 0 .35rem; font-size: 1.05rem; color: var(--label); text-transform: none; letter-spacing: -0.01em; }
+.delete-class-form > p:not(.label) { margin: 0 0 1rem; color: var(--label-2); font-size: .92rem; line-height: 1.45; }
+.delete-class-form .label { margin: 0 0 .4rem; }
+.delete-choices { margin: 0 0 1rem; border-radius: 12px; overflow: hidden; background: var(--card); }
+.delete-choices label { position: relative; display: flex; align-items: center; gap: .8rem; padding: .75rem 1rem; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.delete-choices label + label::before { content: ""; position: absolute; top: 0; right: 0; left: 1rem; border-top: .5px solid var(--sep-strong); }
+.delete-choices label:active { background: var(--fill); }
+.delete-choices input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.delete-choices label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 12px; }
+.delete-choices label > span:not(.tick) { flex: 1; display: flex; flex-direction: column; gap: .1rem; }
+.delete-choices b { font-weight: 600; }
+.delete-choices small { color: var(--label-2); font-size: .85rem; line-height: 1.35; }
+.delete-choices .tick { flex: none; width: 7px; height: 13px; margin: 0 .35rem 0 .2rem; border: solid var(--accent-text); border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg) translateY(-2px); visibility: hidden; }
+.delete-choices label:has(input:checked) .tick { visibility: visible; }
+.confirm-word { display: flex; flex-direction: column; gap: .4rem; margin: 0 0 1rem; font-size: .92rem; color: var(--label-2); }
+.confirm-word b { color: var(--label); }
+.confirm-word input { max-width: 16rem; }
+.delete-class-form .row { display: flex; justify-content: flex-end; gap: .6rem; flex-wrap: wrap; }
+/* a student who isn't in a class: join one with its code */
+.join-card { margin-bottom: 1.5rem; }
+.join-card h2 { margin-top: 0; }
+.join-card p { margin: 0 0 .9rem; }
+.join-card .code-input { width: 10rem; }
 .class-forms { margin-bottom: 0; }
 .class-forms h3 { margin-top: 0; color: var(--label); }
 .subjects-note { margin: 0; font-size: .85rem; font-weight: 500; color: var(--label-2); }
@@ -657,6 +685,10 @@ button.big { width: 100%; min-height: 50px; margin-top: 1.1rem; font-size: 1.05r
 .auth-error { color: var(--label); font-weight: 600; margin: .9rem 1rem 0; min-height: 1.2em; font-size: .92rem; }
 .auth-error a { margin-left: .2rem; }
 .auth-switch { margin: 1.6rem 0 0; text-align: center; color: var(--label-2); font-size: .92rem; }
+/* already signed in on this device (say, a teacher opening the student page): carry on as them, or switch below */
+.signed-in-block { margin-bottom: 1.4rem; }
+.signed-in-block .group-title:first-child { margin-top: 0; }
+.signed-in .avatar { width: 2.4rem; height: 2.4rem; font-size: .95rem; flex: none; }
 .code-input { text-transform: uppercase; letter-spacing: .2em; font-family: var(--mono); font-weight: 600; font-size: 1.1rem !important; }
 .code-input::placeholder { text-transform: none; letter-spacing: .2em; font-weight: 400; color: var(--label-3); }
 @media (max-width: 360px) {  /* very small phones: the label sits above its field */
@@ -764,6 +796,8 @@ button.big { width: 100%; min-height: 50px; margin-top: 1.1rem; font-size: 1.05r
 @media (max-width: 760px) {
   .shell { grid-template-columns: 1fr; }
   .rail { display: none; }
+  .class-list li { flex-wrap: wrap; row-gap: .5rem; }  /* a long class name gets its own line; Open / Delete sit under it */
+  .class-actions { margin-left: auto; }
   .navbar { display: grid; }
   .tabbar { display: flex; }
   .phone-only { display: block; }
