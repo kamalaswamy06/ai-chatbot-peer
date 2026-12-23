@@ -840,6 +840,10 @@ let pushActive = false;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const isHomeScreenApp = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 const canNotify = () => "Notification" in window && Notification.permission === "granted";
+// A phone or tablet pauses Peer's page as soon as another app is in front, so the page's own timers stop.
+// There the server sends the "away" reminders by push instead (see startAway).
+const isPhone = isIOS || /Android|Mobi/i.test(navigator.userAgent) || navigator.userAgentData?.mobile === true;
+let pushToken = null;  // this device's push address, once push is set up
 let swReady = null;
 function serviceWorker() {
   if (!("serviceWorker" in navigator)) return Promise.reject(new Error("This browser has no service workers."));
@@ -905,8 +909,10 @@ async function setupPush() {
   const token = await messaging.getToken({ vapidKey: cfg.vapidKey, serviceWorkerRegistration: await serviceWorker() });
   if (!token) return false;
   await api("/api/push/register", { method: "POST", body: { token } });
+  pushToken = token;
   if (!pushActive) {
     messaging.onMessage(({ data = {} }) => {  // Peer open in front: the service worker leaves it to the page
+      if (data.tag === "peer-away") return;  // a "come back" reminder, and they're back
       toast(`${data.title}: ${data.body}`);
       systemNote(data.title || "Peer", { body: data.body, url: data.url || "/" });
       loadDashboard();
@@ -1070,7 +1076,7 @@ async function loadScreen() {
   const sc = await api("/api/screen");
   const a = sc.away;
   const on = canNotify();
-  $("#screen-status").innerHTML = on ? "Reminders on while Peer is open"
+  $("#screen-status").innerHTML = on ? (isPhone && pushActive ? "Reminders on, even when you switch to other apps" : "Reminders on while Peer is open")
     : 'Reminders are off. <button class="link" id="away-notify-btn">Turn them on</button>';
   $("#screen-today-total").textContent = a.minutes;
   $("#away-facts").textContent = a.times
@@ -1108,19 +1114,29 @@ const AWAY = {
   focusAt: [20, 60, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800],  // seconds away during a focus session: remind then
   otherAt: [120, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 9000, 10800],
 };
-const away = { since: null, focus: false, next: 0, counted: false, loop: null, blurWait: null, leaveWait: null, filePicker: false };
+const away = { since: null, focus: false, next: 0, counted: false, loop: null, blurWait: null, leaveWait: null, filePicker: false,
+               server: false };  // server: on a phone, the server is sending this stretch's reminders
 const peerTabs = "BroadcastChannel" in window ? new BroadcastChannel("peer-away") : null;
 let otherPeerTabAt = 0;  // another Peer tab was in front at this time: switching between Peer tabs isn't "away"
 peerTabs?.addEventListener("message", (e) => { if (e.data === "here") { otherPeerTabAt = Date.now(); if (away.since) stopAway(); } });
 
-const peerInFront = () => !document.hidden && document.hasFocus();
+// on a phone, Peer on screen is Peer in front (a phone may not report focus after switching back)
+const peerInFront = () => !document.hidden && (isPhone || document.hasFocus());
 const watching = () => ME && !isTeacher();
 
 function startAway(at = Date.now()) {
   if (away.since || !watching()) return;
-  Object.assign(away, { since: at, focus: timer.phase === "focus", next: 0, counted: false });
-  away.loop = setInterval(checkAway, 5000);
+  Object.assign(away, { since: at, focus: timer.phase === "focus", next: 0, counted: false, server: false });
   setTitle();
+  if (isPhone) {
+    // The phone is about to pause this page. With push on, the server sends the heads-up now and the reminders
+    // after; and the start is kept, in case the phone closes Peer while they're away.
+    away.server = pushActive && !!pushToken;
+    if (away.server) beacon("/api/away/start", { token: pushToken, focus: away.focus, focus_left: away.focus ? timer.left : null });
+    saveAway();
+    if (away.server) return;
+  }
+  away.loop = setInterval(checkAway, 5000);
   // a moment's wait, so moving into another Peer tab (which says "here" straight away) isn't mistaken for leaving
   away.leaveWait = setTimeout(leavingNote, 1500);
 }
@@ -1128,9 +1144,35 @@ function startAway(at = Date.now()) {
 function stopAway() {
   clearInterval(away.loop);
   clearTimeout(away.leaveWait);
+  if (away.server) beacon("/api/away/end", {});  // no more reminders from the server
   away.since = null;
+  away.server = false;
+  forgetAway();
   closeNotes("peer-away");  // back in Peer: the "come back" note has done its job
   setTitle();
+}
+
+// A request that still goes out while the phone pauses the page. A beacon's body is sent as text.
+function beacon(url, data) {
+  const body = JSON.stringify(data);
+  try { if (navigator.sendBeacon?.(url, body)) return; } catch {}
+  fetch(url, { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+}
+
+// On a phone: when they left, kept on the phone, so the time still counts if the phone closes Peer meanwhile
+const AWAY_SAVED = "peer-away";
+function saveAway() {
+  try { localStorage.setItem(AWAY_SAVED, JSON.stringify({ uid: ME.user.id, since: away.since, focus: away.focus, server: away.server })); } catch {}
+}
+function forgetAway() { try { localStorage.removeItem(AWAY_SAVED); } catch {} }
+// Peer opened again after the phone closed it while they were away: count that time, and welcome them back
+function resumeAway() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(AWAY_SAVED)); } catch {}
+  if (!saved || away.since || !watching() || saved.uid !== ME.user.id || !(saved.since > 0)) { forgetAway(); return false; }
+  Object.assign(away, { since: saved.since, focus: !!saved.focus, server: !!saved.server, counted: false });
+  backToPeer();
+  return true;
 }
 
 // What to say the instant they leave. Fetched ahead of time, so it can appear immediately.
@@ -1223,7 +1265,11 @@ function whereIsStudent() {
     backToPeer();
     return;
   }
-  if (document.hidden) { clearTimeout(away.blurWait); away.blurWait = null; startAway(); return; }  // another tab, or minimised
+  if (document.hidden) {  // another tab, or minimised; on a phone, another app
+    clearTimeout(away.blurWait); away.blurWait = null;
+    if (!away.filePicker) startAway();  // a phone hides Peer while its file chooser or camera is open
+    return;
+  }
   // Peer still on screen but another window or app has the keyboard: it counts once it lasts
   if (away.filePicker || away.blurWait || away.since) return;
   const at = Date.now();
@@ -1232,6 +1278,7 @@ function whereIsStudent() {
 document.addEventListener("visibilitychange", whereIsStudent);
 addEventListener("blur", whereIsStudent);
 addEventListener("focus", whereIsStudent);
+addEventListener("pageshow", whereIsStudent);  // a phone brought back a paused page
 // choosing a file to submit opens a window outside Peer; that isn't being away
 document.addEventListener("click", (e) => { if (e.target.matches?.('input[type="file"]')) away.filePicker = true; }, true);
 setInterval(() => { if (watching() && peerInFront()) peerTabs?.postMessage("here"); }, 10000);
@@ -2141,8 +2188,9 @@ document.addEventListener("touchstart", () => {}, { passive: true });  // lets i
   if (canNotify()) serviceWorker().catch(() => {});  // ready in advance, so a notification can show at once
   if (isIOS && !isHomeScreenApp) $("#ios-home-hint").hidden = false;  // iPhone in Safari: no notifications there
   if (!isTeacher()) {
+    const resumed = !ME.user.must_change_password && resumeAway();  // the phone closed Peer while they were away
     if (!ME.user.must_change_password) {  // after the page settles: the welcome, then anything new from teachers
-      setTimeout(async () => { try { await welcomeNote(); } catch {} checkNewTasks().catch(() => {}); }, 700);
+      setTimeout(async () => { try { if (!resumed) await welcomeNote(); } catch {} checkNewTasks().catch(() => {}); }, 700);
     }
     checkReminders();
     refreshLeaving();

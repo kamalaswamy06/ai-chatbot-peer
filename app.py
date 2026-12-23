@@ -687,18 +687,31 @@ def push_test():
     return jsonify(sent=sent)
 
 
-@app.get("/api/cron/reminders")
-def cron_reminders():
-    """Vercel Cron (vercel.json) calls this once a day, after the 6 pm nudge hour: deadline reminders and the
-    daily nudge, by push. (Running `python app.py` does the same every minute by itself.) Vercel sends the
-    CRON_SECRET setting as a Bearer token; without that setting this does nothing for anyone."""
+def _cron_only() -> None:
+    """Scheduled calls send the CRON_SECRET setting as a Bearer token; without that setting nobody can call."""
     secret = os.environ.get("CRON_SECRET", "").strip()
     if not secret or not hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {secret}".encode()):
         abort(401, "Not allowed.")
+
+
+@app.get("/api/cron/reminders")
+def cron_reminders():
+    """Vercel Cron (vercel.json) calls this once a day, after the 6 pm nudge hour: deadline reminders and the
+    daily nudge, by push. (Running `python app.py` does the same every minute by itself.)"""
+    _cron_only()
     if not notifications.server_enabled():
         return jsonify(ok=False, reason="Push isn't set up on the server (FIREBASE_SERVICE_ACCOUNT).")
     notifications.check_and_send()
     return jsonify(ok=True)
+
+
+@app.get("/api/cron/away")
+def cron_away():
+    """Reminders for students away from Peer on a phone, at 2, 5, 10... minutes (20 s, 1 min... in a focus
+    session). On Vercel a job in the Supabase database calls this every few seconds while anyone is away
+    (see README); running `python app.py` does it by itself."""
+    _cron_only()
+    return jsonify(ok=True, sent=notifications.send_away_reminders())
 
 
 # ---------------------------------------------------------------- profile
@@ -1126,6 +1139,31 @@ def away_left():
     _student_only()
     d = body()
     screentime.record_leaving(me()["id"], d.get("title") or "", d.get("body") or "")
+    return jsonify(ok=True)
+
+
+# On a phone: the phone pauses Peer's page while another app is in front, so the page can't remind the
+# student itself. It tells the server as they leave (navigator.sendBeacon, sent as text) and as they come back.
+
+@app.post("/api/away/start")
+@login_required
+def away_start():
+    """The student just left Peer on their phone: the heads-up by push now, and reminders until they're back."""
+    _student_only()
+    d = request.get_json(force=True, silent=True) or {}  # a beacon's body comes as text/plain
+    token = str(d.get("token") or "")[:4096]
+    left = d.get("focus_left")
+    left = int(left) if isinstance(left, (int, float)) and 0 < left <= 4 * 3600 else None
+    started = bool(token) and notifications.away_started(me()["id"], token, bool(d.get("focus")), left)
+    return jsonify(ok=True, push=started)
+
+
+@app.post("/api/away/end")
+@login_required
+def away_end():
+    """Back in Peer on the phone: stop the reminders."""
+    _student_only()
+    screentime.close_away(me()["id"])
     return jsonify(ok=True)
 
 

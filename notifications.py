@@ -19,6 +19,7 @@ import time
 from datetime import date, datetime, timedelta
 
 import analytics
+import screentime
 from database import as_user, execute, now, one, read_snapshot, rows
 
 log = logging.getLogger("peerbot.push")
@@ -92,15 +93,21 @@ def register_token(user_id: int, token: str) -> None:
         "ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id",
         (user_id, token, now()),
     )
+    # someone else signed in on this phone: it stops getting the last student's "come back" reminders
+    execute("DELETE FROM away_open WHERE token = ? AND user_id <> ?", (token, user_id))
 
 
 def send(user_ids: list[int], title: str, body: str, url: str = "/") -> int:
     """Send to every registered device of these users. Returns how many deliveries succeeded."""
-    global _last_error
     if not user_ids or not server_enabled():
         return 0
     marks = ",".join("?" * len(user_ids))
     tokens = [r["token"] for r in rows(f"SELECT token FROM push_tokens WHERE user_id IN ({marks})", tuple(user_ids))]
+    return _deliver(tokens, {"title": title, "body": body, "url": url})
+
+
+def _deliver(tokens: list[str], data: dict) -> int:
+    global _last_error
     if not tokens:
         return 0
     from firebase_admin import exceptions, messaging
@@ -111,7 +118,7 @@ def send(user_ids: list[int], title: str, body: str, url: str = "/") -> int:
             batch = tokens[i:i + 500]
             # data-only message: the service worker / page decides how to display it
             resp = messaging.send_each_for_multicast(
-                messaging.MulticastMessage(tokens=batch, data={"title": title, "body": body, "url": url}),
+                messaging.MulticastMessage(tokens=batch, data=data),
                 app=_firebase(),
             )
             sent += resp.success_count
@@ -160,6 +167,62 @@ def notify_class(class_id: int, title: str, body: str, url: str = "/#planner", e
         _send_soon(ids, title, body, url)
 
 
+# ---------------------------------------------------------------- away from Peer on a phone
+# The phone pauses Peer's page while the student is in another app, so the page asks the server to remind them.
+AWAY_TAG = "peer-away"  # one notification at a time: each replaces the last, and coming back closes it
+
+
+def away_started(user_id: int, token: str, during_focus: bool, focus_left: int | None) -> bool:
+    """The student just left Peer on this phone: the heads-up now, and reminders until they're back.
+    False if this isn't one of the student's registered devices (or push isn't set up)."""
+    if not server_enabled() or not one("SELECT 1 AS ok FROM push_tokens WHERE token = ? AND user_id = ?", (token, user_id)):
+        return False
+    screentime.open_away(user_id, token, during_focus, focus_left)
+    n = screentime.leaving_note(user_id, during_focus, focus_left)
+    screentime.record_leaving(user_id, n["title"], n["body"])
+    data = {"title": n["title"], "body": n["body"], "url": n.get("url") or "/#planner", "tag": AWAY_TAG}
+    if SERVERLESS:
+        _deliver([token], data)
+    else:
+        threading.Thread(target=_deliver, args=([token], data), daemon=True).start()
+    return True
+
+
+def send_away_reminders() -> int:
+    """For each student away from Peer on a phone: a reminder at each mark, saying how long it's been
+    (the same as the page shows on a computer). Runs every few seconds. Returns how many went out."""
+    if not server_enabled():
+        return 0
+    sent = 0
+    nowdt, epoch = datetime.now(), int(time.time())
+    for a in rows("SELECT * FROM away_open WHERE next_at <= ?", (epoch,)):
+        seconds = int((nowdt - datetime.fromisoformat(a["started_at"])).total_seconds())
+        marks = screentime.REMIND_AT_FOCUS if a["during_focus"] else screentime.REMIND_AT
+        due = sum(1 for m in marks if seconds >= m)
+        if seconds > screentime.AWAY_MAX_SECONDS or a["sent"] >= len(marks) or due <= a["sent"]:
+            # too long ago, or already done (a clock out of step): stop
+            execute("DELETE FROM away_open WHERE id = ? AND started_at = ?", (a["id"], a["started_at"]))
+            continue
+        # claim the reminder first, so two checks running at once don't both send it; after the last one, done
+        if due >= len(marks):
+            claimed = execute("DELETE FROM away_open WHERE id = ? AND sent = ? AND started_at = ?",
+                              (a["id"], a["sent"], a["started_at"]))
+        else:
+            claimed = execute("UPDATE away_open SET sent = ?, next_at = ? WHERE id = ? AND sent = ? AND started_at = ?",
+                              (due, epoch - seconds + marks[due], a["id"], a["sent"], a["started_at"]))
+        if not claimed:
+            continue
+        left = a["focus_left"] - seconds if a["focus_left"] else None
+        focus = bool(a["during_focus"]) and bool(left and left > 0)
+        try:
+            n = screentime.away_nudge(a["user_id"], seconds, focus, left if focus else None)
+            sent += _deliver([a["token"]], {"title": n["title"], "body": n["body"], "url": n.get("url") or "/#focus",
+                                            "tag": AWAY_TAG})
+        except Exception:
+            log.exception("away reminder failed for user %s", a["user_id"])
+    return sent
+
+
 def _check_user(user_id: int) -> None:
     nowdt = datetime.now()
     with as_user(user_id), read_snapshot():
@@ -192,20 +255,23 @@ def check_and_send() -> None:
             log.exception("reminder check failed for user %s", r["user_id"])
 
 
-def start_scheduler(interval: int = 60) -> None:
+def start_scheduler(interval: int = 60, away_interval: int = 10) -> None:
     if not server_enabled():
         log.info("Firebase not configured - push reminders disabled")
         return
 
-    def loop():
-        while True:
-            try:
-                check_and_send()
-            except Exception:  # keep the scheduler alive; log and retry next tick
-                log.exception("reminder check failed")
-            time.sleep(interval)
+    def every(seconds, job, name):
+        def loop():
+            while True:
+                try:
+                    job()
+                except Exception:  # keep the scheduler alive; log and retry next tick
+                    log.exception("%s failed", name)
+                time.sleep(seconds)
+        threading.Thread(target=loop, name=name, daemon=True).start()
 
-    threading.Thread(target=loop, name="push-reminders", daemon=True).start()
+    every(interval, check_and_send, "push-reminders")
+    every(away_interval, send_away_reminders, "away-reminders")  # students away from Peer on a phone
     log.info("push reminder scheduler started")
 
 
@@ -234,6 +300,7 @@ firebase.messaging().onBackgroundMessage((payload) => {{
   const d = payload.data || {{}};
   return self.registration.showNotification(d.title || "Peer", {{
     body: d.body || "", icon: "/static/icon-192.png", data: {{ url: d.url || "/" }},
+    ...(d.tag ? {{ tag: d.tag, renotify: true }} : {{}}),  // "away" reminders replace each other
   }});
 }});
 """

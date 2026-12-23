@@ -244,6 +244,14 @@ on, so Peer speaks of "other sites or apps"; it needs no extension or permission
   time away and (if used) the extension's count, since they overlap.
 - **Reminders need notifications allowed** (the Focus page has a *Turn them on* link). Without them
   the student still gets the welcome-back message and the history.
+- **On a phone** (Android, or an iPhone with Peer on the Home Screen): a phone pauses Peer's page the
+  moment another app (Instagram, YouTube, WhatsApp...) is in front, so the page can't remind the student
+  itself. Instead, as they leave, the page tells the server (`/api/away/start`, with this phone's push
+  address), and the **server** sends the heads-up and the same reminders to that phone by push, until
+  they come back (`/api/away/end`). This needs push set up (Firebase, below). The time away is also
+  kept on the phone, so it still counts if the phone closes Peer meanwhile and they open it again.
+  The Focus page then says "Reminders on, even when you switch to other apps". A phone that is locked
+  looks the same to a web page as one in another app, so locking it counts as time away too.
 - **Privacy:** only the student sees this. Teachers see screen time only through the existing risk
   signal ("High leisure screen time": days over the limit).
 - The focus timer now follows the real clock, so it stays right while the student is on another tab
@@ -396,6 +404,31 @@ can't start (500 FUNCTION_INVOCATION_FAILED).
   TZ value such as `IST-5:30`).
 - Pushes when a teacher posts homework or marks are sent before the page gets its answer on Vercel
   (a second or so), since Vercel stops the app as soon as it has answered.
+- **"Come back" reminders on phones** (Screen time, above) need a check every few seconds while a
+  student is away, and Vercel's own cron runs only once a day. So a job in the Supabase database calls
+  `/api/cron/away` every 10 seconds, **only when a reminder is due** (the `away_open` table says when),
+  with the same `CRON_SECRET`, kept in Supabase Vault. Run once in Supabase's **SQL Editor**, with your
+  secret in place of `CRON_SECRET_VALUE`:
+
+  ```sql
+  create extension if not exists pg_cron;
+  create extension if not exists pg_net;
+  select vault.create_secret('CRON_SECRET_VALUE', 'peer_cron_secret');
+  select cron.schedule('peer-away-reminders', '10 seconds', $$
+    select net.http_get(
+      url := 'https://ai-chatbot-peer.vercel.app/api/cron/away',
+      headers := jsonb_build_object('Authorization', 'Bearer ' ||
+        (select decrypted_secret from vault.decrypted_secrets where name = 'peer_cron_secret')),
+      timeout_milliseconds := 20000)
+    where exists (select 1 from public.away_open where next_at <= extract(epoch from now()))
+  $$);
+  -- the job keeps a log of every run: keep only the last day of it
+  select cron.schedule('peer-cron-log-cleanup', '17 3 * * *',
+    $$ delete from cron.job_run_details where end_time < now() - interval '1 day' $$);
+  ```
+
+  To stop it: `select cron.unschedule('peer-away-reminders');`. A computer running `python app.py`
+  needs none of this: it checks every 10 seconds by itself.
 
 ## How the 15 functions are implemented
 

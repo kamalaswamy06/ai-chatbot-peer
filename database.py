@@ -32,8 +32,8 @@ TABLES = (
     "classes", "class_teachers", "class_subjects", "users", "messages", "activity", "tasks", "class_tasks", "class_task_status",
     "assessment_items", "marks", "submissions",
     "study_sessions", "assessments", "screen_time", "discussions", "posts", "push_tokens",
-    "notifications_sent", "ext_devices", "site_time", "screen_nudges", "away_time", "task_guides", "task_alerts",
-    "class_materials",
+    "notifications_sent", "ext_devices", "site_time", "screen_nudges", "away_time", "away_open", "task_guides",
+    "task_alerts", "class_materials",
 )
 
 SCHEMA = """
@@ -236,6 +236,19 @@ CREATE TABLE IF NOT EXISTS away_time (
     started_at TEXT NOT NULL,
     seconds INTEGER NOT NULL,
     during_focus INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+-- a student who left Peer on a phone and isn't back yet. A phone pauses Peer's page while another app is in
+-- front, so the page can't remind them itself: the server sends the reminders to this device by push.
+CREATE TABLE IF NOT EXISTS away_open (
+    id {pk},
+    user_id BIGINT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL,                    -- the phone's push token
+    started_at TEXT NOT NULL,
+    during_focus INTEGER NOT NULL DEFAULT 0,
+    focus_left INTEGER,                     -- seconds left on the focus timer as they left
+    sent INTEGER NOT NULL DEFAULT 0,        -- how many of the reminders have gone out
+    next_at BIGINT NOT NULL DEFAULT 0,      -- when the next one is due, in Unix seconds (the Supabase job reads it)
     created_at TEXT NOT NULL
 );
 -- the supportive nudges sent about screen time: threshold > 0 time totals, 0 opening a site, -1 away from Peer

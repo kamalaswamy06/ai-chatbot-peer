@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -490,6 +491,40 @@ def record_leaving(user_id: int, title: str, body: str) -> None:
     """Keep a note that the heads-up was shown as the student left (threshold -2; not listed with the reminders)."""
     execute("INSERT INTO screen_nudges (user_id, day, threshold, title, body, url, created_at) VALUES (?,?,-2,?,?,'',?)",
             (user_id, date.today().isoformat(), str(title)[:120], str(body)[:400], now()))
+
+
+# ---------------------------------------------------------------- away on a phone
+# A phone pauses Peer's page as soon as another app is in front, so the page can't remind the student
+# itself, as it does on a computer. The page tells the server the moment they leave, and the server sends
+# the same reminders to that phone by push (notifications.send_away_reminders), until they come back.
+
+# seconds away when a reminder goes out: the same as the page uses on a computer (static/app.js, AWAY)
+REMIND_AT = (120, 300, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200, 9000, 10800)
+REMIND_AT_FOCUS = (20, 60, 120, 180, 300, 420, 600, 900, 1200, 1500, 1800)
+
+
+def open_away(user_id: int, token: str, during_focus: bool, focus_left: int | None) -> None:
+    """The student has just left Peer on this phone (one stretch per student: leaving again starts afresh)."""
+    first = (REMIND_AT_FOCUS if during_focus else REMIND_AT)[0]
+    execute("INSERT INTO away_open (user_id, token, started_at, during_focus, focus_left, sent, next_at, created_at) "
+            "VALUES (?,?,?,?,?,0,?,?) ON CONFLICT (user_id) DO UPDATE SET token = excluded.token, "
+            "started_at = excluded.started_at, during_focus = excluded.during_focus, "
+            "focus_left = excluded.focus_left, sent = 0, next_at = excluded.next_at, created_at = excluded.created_at",
+            (user_id, token, now(), 1 if during_focus else 0, focus_left, int(time.time()) + first, now()))
+
+
+def close_away(user_id: int) -> None:
+    """Back in Peer: no more reminders."""
+    execute("DELETE FROM away_open WHERE user_id = ?", (user_id,))
+
+
+def leaving_note(user_id: int, during_focus: bool, focus_left: int | None) -> dict:
+    """The heads-up for the moment they leave, as the page shows it on a computer."""
+    m = leaving_messages(user_id)
+    n = dict(m["focus"] if during_focus and focus_left else m["away"])
+    minutes = max(1, -(-(focus_left or 0) // 60))
+    n["body"] = n["body"].replace("{left}", f"{minutes} minute" + ("" if minutes == 1 else "s"))
+    return n
 
 
 # ---------------------------------------------------------------- the Focus page
